@@ -1,9 +1,13 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "creator-studio"
 version = "1.0.0"
 description = "Cross-platform (macOS / Windows) AI-assisted video editing workflow, rendering kit, Immich publisher, and cinema review studio."
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
 requires-python = ">=3.10"
 dependencies = [
     "Pillow>=10.0.0",
@@ -17,3 +21,6 @@ slog3 = [
     "opencolorio>=2.4.0",
     "numpy>=1.26.0",
 ]
+
+[tool.setuptools.packages.find]
+include = ["creator_kit*", "server*"]
