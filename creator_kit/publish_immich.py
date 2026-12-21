@@ -9,7 +9,7 @@ Never touches Immich internal storage directories directly — strictly uses off
 from __future__ import annotations
 
 import argparse
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import hashlib
 import http.client
 import json
@@ -24,7 +24,10 @@ from zoneinfo import ZoneInfo
 
 from .config import load_creator_config
 
-TZ = ZoneInfo("Asia/Shanghai")
+try:
+    TZ = ZoneInfo("Asia/Shanghai")
+except Exception:
+    TZ = timezone(timedelta(hours=8))
 CHUNK_SIZE = 4 * 1024 * 1024
 VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".mkv"}
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".heic"}
