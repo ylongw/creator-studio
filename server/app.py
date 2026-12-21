@@ -77,6 +77,10 @@ class ReviewHandler(BaseHTTPRequestHandler):
         ts = datetime.now().strftime("%H:%M:%S")
         print(f"[{ts}] {self.client_address[0]} {fmt % args}", flush=True)
 
+    def _check_cross_site_write(self) -> bool:
+        sec_fetch = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        return sec_fetch != "cross-site"
+
     def _check_auth(self, parsed) -> bool:
         token = self.app.auth_token
         if not token:
@@ -103,12 +107,29 @@ class ReviewHandler(BaseHTTPRequestHandler):
         path = parsed.path
         qs = parse_qs(parsed.query)
 
+        if path == "/api/health":
+            send_json(
+                self,
+                {"ok": True, "service": "creator-studio", "version": __version__},
+                head_only=head_only,
+            )
+            return
+
         if not self._check_auth(parsed):
             send_json(self, {"error": "Unauthorized"}, status=HTTPStatus.UNAUTHORIZED, head_only=head_only)
             return
 
         # Dedicated SPA page routes (/ for Cinema Video Studio, /covers for Cover Studio)
         if path in ("/", "/index.html", "/covers", "/covers/"):
+            q_tok = (qs.get("token") or [""])[0]
+            if self.app.auth_token and q_tok == self.app.auth_token:
+                # Persist token in HttpOnly cookie so subsequent /api and /media requests succeed seamlessly
+                self.send_response(HTTPStatus.FOUND)
+                self.send_header("Set-Cookie", f"review_token={q_tok}; Path=/; HttpOnly; SameSite=Lax")
+                self.send_header("Location", path)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             serve_file_range(
                 self,
                 self.app.static_dir / "index.html",
@@ -218,6 +239,9 @@ class ReviewHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         parsed = urlparse(self.path)
+        if not self._check_cross_site_write():
+            send_json(self, {"error": "Forbidden cross-site request"}, status=HTTPStatus.FORBIDDEN)
+            return
         if not self._check_auth(parsed):
             send_json(self, {"error": "Unauthorized"}, status=HTTPStatus.UNAUTHORIZED)
             return
@@ -268,6 +292,9 @@ class ReviewHandler(BaseHTTPRequestHandler):
 
     def do_PATCH(self):
         parsed = urlparse(self.path)
+        if not self._check_cross_site_write():
+            send_json(self, {"error": "Forbidden cross-site request"}, status=HTTPStatus.FORBIDDEN)
+            return
         if not self._check_auth(parsed):
             send_json(self, {"error": "Unauthorized"}, status=HTTPStatus.UNAUTHORIZED)
             return
@@ -311,6 +338,9 @@ class ReviewHandler(BaseHTTPRequestHandler):
 
     def do_DELETE(self):
         parsed = urlparse(self.path)
+        if not self._check_cross_site_write():
+            send_json(self, {"error": "Forbidden cross-site request"}, status=HTTPStatus.FORBIDDEN)
+            return
         if not self._check_auth(parsed):
             send_json(self, {"error": "Unauthorized"}, status=HTTPStatus.UNAUTHORIZED)
             return

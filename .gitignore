@@ -1,19 +1,19 @@
-# Local user config & caches
-config.json
-.proxy_cache/
-*.local.json
-
-# Python
 __pycache__/
 *.py[cod]
-*.egg-info/
 .venv/
 venv/
-
-# OS / Editor
-.DS_Store
-Thumbs.db
-.vscode/
-.idea/
+.proxy_cache/
+config.json
+local.config.json
+.env
+.env.*
+!.env.example
 *.log
 *.err
+.DS_Store
+Thumbs.db
+10_Projects/
+00_Inbox/
+20_Library/
+30_Archive/
+node_modules/

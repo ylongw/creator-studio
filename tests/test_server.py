@@ -185,8 +185,25 @@ class ReviewServerIntegrationTests(unittest.TestCase):
             req_ok = Request(self.base + "/api/projects", headers={"Authorization": "Bearer secret-test-token"})
             with urlopen(req_ok, timeout=5) as resp:
                 self.assertEqual(resp.status, 200)
+
+            # Health endpoint stays accessible without auth token
+            st_h, _, h_data = self._req_json("GET", "/api/health")
+            self.assertEqual(st_h, 200)
+            self.assertTrue(h_data["ok"])
         finally:
             self.app.auth_token = ""
+
+        # Cross-site POST should be blocked with 403
+        req_csrf = Request(
+            self.base + "/api/notes",
+            data=b"{}",
+            headers={"Content-Type": "application/json", "Sec-Fetch-Site": "cross-site"},
+            method="POST",
+        )
+        with self.assertRaises(HTTPError) as ctx:
+            urlopen(req_csrf, timeout=5)
+        self.assertEqual(ctx.exception.code, 403)
+        ctx.exception.close()
 
 
 if __name__ == "__main__":

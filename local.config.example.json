@@ -1,0 +1,15 @@
+{
+  "workspace_root": "/path/to/ContentCreator",
+  "projects_root": "/path/to/ContentCreator/10_Projects",
+  "library_root": "/path/to/ContentCreator/20_Library",
+  "nas_raw_luna": "/Volumes/NAS/Creator/00_RawFootage/luna",
+  "nas_raw_sony": "/Volumes/NAS/Creator/00_RawFootage/sony",
+  "nas_output_dir": "/Volumes/NAS/Creator/02_Output",
+  "immich_url": "http://192.0.2.10:2283",
+  "immich_album_name": "Creator_Out",
+  "review_url": "https://review.example.com",
+  "font_sans_override": "",
+  "font_latin_override": "",
+  "font_mono_override": "",
+  "gyroflow_bin": ""
+}

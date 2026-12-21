@@ -1,4 +1,10 @@
-"""On-demand asynchronous 1080p streaming proxy generator (Apple VideoToolbox on macOS, libx264 fallback)."""
+"""On-demand asynchronous 1080p streaming proxy generator.
+
+Auto-selects hardware acceleration per platform:
+  - macOS: Apple VideoToolbox (h264_videotoolbox + aac_at)
+  - Windows / Linux with NVIDIA GPU: NVENC (h264_nvenc + aac), with automatic libx264 fallback
+  - Fallback: libx264 + aac
+"""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -8,6 +14,27 @@ import platform
 import subprocess
 import threading
 import time
+
+_NVENC_CHECK_LOCK = threading.Lock()
+_NVENC_AVAILABLE: bool | None = None
+
+
+def _has_nvenc() -> bool:
+    global _NVENC_AVAILABLE
+    with _NVENC_CHECK_LOCK:
+        if _NVENC_AVAILABLE is not None:
+            return _NVENC_AVAILABLE
+        try:
+            out = subprocess.check_output(
+                ["ffmpeg", "-hide_banner", "-encoders"],
+                text=True,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+            )
+            _NVENC_AVAILABLE = "h264_nvenc" in out
+        except Exception:
+            _NVENC_AVAILABLE = False
+        return _NVENC_AVAILABLE
 
 
 class ProxyManager:
@@ -37,6 +64,52 @@ class ProxyManager:
             job = self._jobs.get(pkey)
         return dict(job) if job else {"status": "none", "key": pkey}
 
+    def _build_commands(self, vp: Path, tmp: Path) -> list[list[str]]:
+        vf = f"scale=-2:'min({self.max_height},ih)':flags=lanczos"
+        cmds: list[list[str]] = []
+
+        if platform.system() == "Darwin":
+            cmds.append([
+                "ffmpeg", "-nostdin", "-v", "error", "-y",
+                "-hwaccel", "videotoolbox",
+                "-i", str(vp),
+                "-vf", vf,
+                "-c:v", "h264_videotoolbox", "-profile:v", "high", "-tag:v", "avc1",
+                "-b:v", self.video_bitrate, "-maxrate", "8M", "-bufsize", "12M",
+                "-pix_fmt", "yuv420p",
+                "-c:a", "aac_at", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+                "-movflags", "+faststart",
+                str(tmp),
+            ])
+        elif _has_nvenc():
+            cmds.append([
+                "ffmpeg", "-nostdin", "-v", "error", "-y",
+                "-i", str(vp),
+                "-vf", vf,
+                "-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", "23",
+                "-profile:v", "high", "-tag:v", "avc1",
+                "-b:v", self.video_bitrate, "-maxrate", "8M", "-bufsize", "12M",
+                "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+                "-movflags", "+faststart",
+                str(tmp),
+            ])
+
+        # Universal software fallback
+        cmds.append([
+            "ffmpeg", "-nostdin", "-v", "error", "-y",
+            "-i", str(vp),
+            "-vf", vf,
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+            "-profile:v", "high", "-tag:v", "avc1",
+            "-maxrate", "8M", "-bufsize", "12M",
+            "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
+            "-movflags", "+faststart",
+            str(tmp),
+        ])
+        return cmds
+
     def ensure(self, vp: Path) -> dict:
         dst = self.path_for(vp)
         pkey = self.key_for(vp)
@@ -53,31 +126,19 @@ class ProxyManager:
             tmp = dst.with_suffix(".tmp.mp4")
             with self._lock:
                 self._jobs[pkey] = {"status": "running", "key": pkey, "started_at": time.time()}
+            last_exc: Exception | None = None
             try:
-                if platform.system() == "Darwin":
-                    v_args = [
-                        "-c:v", "h264_videotoolbox", "-profile:v", "high", "-tag:v", "avc1",
-                        "-b:v", self.video_bitrate, "-maxrate", "8M", "-bufsize", "12M",
-                    ]
-                    a_args = ["-c:a", "aac_at", "-b:a", "192k", "-ar", "48000", "-ac", "2"]
-                else:
-                    v_args = [
-                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
-                        "-maxrate", "8M", "-bufsize", "12M",
-                    ]
-                    a_args = ["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2"]
-
-                cmd = [
-                    "ffmpeg", "-nostdin", "-v", "error", "-y",
-                    "-i", str(vp),
-                    "-vf", f"scale=-2:'min({self.max_height},ih)':flags=lanczos",
-                    *v_args,
-                    "-pix_fmt", "yuv420p",
-                    *a_args,
-                    "-movflags", "+faststart",
-                    str(tmp),
-                ]
-                subprocess.run(cmd, check=True)
+                for cmd in self._build_commands(vp, tmp):
+                    try:
+                        if tmp.exists():
+                            tmp.unlink()
+                        subprocess.run(cmd, check=True)
+                        last_exc = None
+                        break
+                    except Exception as exc:
+                        last_exc = exc
+                if last_exc is not None:
+                    raise last_exc
                 tmp.replace(dst)
                 with self._lock:
                     self._jobs[pkey] = {

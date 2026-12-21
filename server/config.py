@@ -141,6 +141,28 @@ def get_local_addresses(*, ttl_s: float = 15.0) -> dict:
             ).strip()
         except Exception:
             local_host = socket.gethostname().split(".")[0]
+    elif platform.system() == "Windows":
+        local_host = socket.gethostname().split(".")[0]
+        try:
+            for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+                ip = info[4][0]
+                if not ip or ip in seen or ip.startswith("127.") or ip.startswith("169.254.") or ip.startswith("198.18."):
+                    continue
+                seen.add(ip)
+                kind = "tailscale" if ip.startswith("100.") else "lan"
+                ips.append({"interface": "win", "ip": ip, "kind": kind})
+        except Exception:
+            pass
+        if not ips:
+            try:
+                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                    s.connect(("8.8.8.8", 80))
+                    ip = s.getsockname()[0]
+                    if ip and not ip.startswith("127.") and not ip.startswith("169.254."):
+                        kind = "tailscale" if ip.startswith("100.") else "lan"
+                        ips.append({"interface": "default", "ip": ip, "kind": kind})
+            except Exception:
+                pass
     else:
         local_host = socket.gethostname().split(".")[0]
         try:
