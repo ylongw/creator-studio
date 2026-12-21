@@ -4,6 +4,8 @@ from __future__ import annotations
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -21,6 +23,7 @@ from creator_kit.platform_hw import (
     get_render_preset,
 )
 from creator_kit.publish_immich import deliver_files
+from creator_kit.qc import run_qc
 
 
 class CreatorKitTests(unittest.TestCase):
@@ -183,6 +186,29 @@ class CreatorKitTests(unittest.TestCase):
         finally:
             srv.shutdown()
             srv.server_close()
+
+    def test_qc_end_to_end_if_ffmpeg_available(self):
+        if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
+            self.skipTest("ffmpeg/ffprobe not installed")
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td)
+            mp4 = d / "sample.mp4"
+            subprocess.run(
+                [
+                    "ffmpeg", "-nostdin", "-v", "error", "-y",
+                    "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30:duration=2",
+                    "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                    "-color_range", "tv", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+                    "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "128k",
+                    "-movflags", "+faststart", str(mp4),
+                ],
+                check=True,
+            )
+            summary = run_qc(mp4, d / "qc", interval_s=1.0)
+            self.assertTrue(summary["decode_ok"])
+            self.assertEqual(summary["resolution"], "640x360")
+            self.assertTrue((d / "qc" / "frames_timeline.jpg").is_file())
 
 
 if __name__ == "__main__":

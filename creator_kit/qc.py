@@ -126,7 +126,8 @@ def run_qc(
     shots_dir.mkdir(exist_ok=True)
     thumbs: list[tuple[str, Path]] = []
     t = min(1.0, max(0.1, dur * 0.05))
-    while t < max(dur - 0.3, t + 0.01):
+    end_t = max(dur - 0.3, t + 0.01)
+    while t < end_t:
         p = shots_dir / f"t_{t:05.1f}s.jpg"
         subprocess.run(
             [
