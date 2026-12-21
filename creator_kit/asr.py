@@ -1,11 +1,44 @@
 #!/usr/bin/env python3
-"""Cross-platform voiceover transcription helper (faster-whisper CUDA on Windows, CPU/auto fallback on macOS/Linux)."""
+"""Cross-platform voiceover transcription helper (faster-whisper CUDA on Windows, CPU/auto fallback on macOS/Linux).
+
+Decodes audio via FFmpeg into 16 kHz mono float32 PCM (immune to PyAV version drift) and registers
+pip-installed NVIDIA CUDA 12 DLL directories automatically on Windows.
+"""
 from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import platform
+import subprocess
+import sys
+
+
+def _register_windows_cuda_dlls() -> None:
+    if platform.system() != "Windows":
+        return
+    venv_nvidia = Path(sys.executable).parents[1] / "Lib" / "site-packages" / "nvidia"
+    if not venv_nvidia.is_dir():
+        return
+    for bin_dir in venv_nvidia.glob("*/bin"):
+        try:
+            os.add_dll_directory(str(bin_dir))
+        except Exception:
+            pass
+        os.environ["PATH"] = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")
+
+
+def _decode_16k_mono_f32(media_path: Path):
+    import numpy as np
+
+    raw = subprocess.check_output(
+        [
+            "ffmpeg", "-nostdin", "-v", "error", "-i", str(media_path),
+            "-vn", "-ar", "16000", "-ac", "1", "-f", "f32le", "pipe:1",
+        ]
+    )
+    return np.frombuffer(raw, dtype=np.float32).copy()
 
 
 def _fmt_srt_ts(sec: float) -> str:
@@ -24,8 +57,10 @@ def transcribe_file(
     language: str = "zh",
     device: str = "auto",
 ) -> dict:
+    _register_windows_cuda_dlls()
     try:
         from faster_whisper import WhisperModel
+        import numpy as np
     except ImportError as exc:
         raise RuntimeError(
             "faster-whisper is not installed. Install with: uv pip install faster-whisper"
@@ -49,9 +84,21 @@ def transcribe_file(
     elif chosen_device == "cuda":
         compute_type = "float16"
 
-    model = WhisperModel(model_size, device=chosen_device, compute_type=compute_type)
+    if chosen_device == "cuda":
+        try:
+            model = WhisperModel(model_size, device="cuda", compute_type="float16")
+            _probe, _ = model.transcribe(np.zeros(16000, dtype=np.float32), language=language or None)
+            list(_probe)
+        except Exception:
+            chosen_device = "cpu"
+            compute_type = "int8"
+            model = WhisperModel(model_size, device="cpu", compute_type="int8")
+    else:
+        model = WhisperModel(model_size, device=chosen_device, compute_type=compute_type)
+
+    audio = _decode_16k_mono_f32(media_path)
     segments_iter, info = model.transcribe(
-        str(media_path),
+        audio,
         language=language or None,
         vad_filter=True,
         word_timestamps=True,
