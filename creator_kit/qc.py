@@ -67,6 +67,8 @@ def run_qc(
         subprocess.check_output(
             ["ffprobe", "-v", "error", "-show_format", "-show_streams", "-of", "json", str(video)],
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
     )
     (out_dir / "probe.json").write_text(json.dumps(probe, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -81,7 +83,7 @@ def run_qc(
             "ffmpeg", "-nostdin", "-v", "info", "-nostats", "-xerror", "-i", str(video),
             "-vf", "blackdetect=d=0.15:pix_th=0.10", "-f", "null", "-",
         ],
-        capture_output=True, text=True,
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
     )
     (out_dir / "decode.log").write_text(dec.stderr, encoding="utf-8")
     decode_ok = dec.returncode == 0
@@ -95,7 +97,7 @@ def run_qc(
                 "ffmpeg", "-nostdin", "-v", "info", "-nostats", "-i", str(video),
                 "-af", "ebur128=peak=true,silencedetect=noise=-50dB:d=0.40", "-f", "null", "-",
             ],
-            capture_output=True, text=True,
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
         )
         (out_dir / "audio.log").write_text(aud.stderr, encoding="utf-8")
         for ln in aud.stderr.splitlines():
@@ -114,6 +116,8 @@ def run_qc(
                 "-show_entries", "packet=pts", "-of", "csv=p=0", str(video),
             ],
             text=True,
+            encoding="utf-8",
+            errors="replace",
         ).splitlines()
         pts_vals = [int(ln.split(",")[0]) for ln in pkt_out if ln.strip()]
         pts_ok = len(pts_vals) == expected_frames and all(
