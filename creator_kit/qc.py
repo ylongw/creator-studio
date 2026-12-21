@@ -132,7 +132,10 @@ def run_qc(
             [
                 "ffmpeg", "-nostdin", "-v", "error", "-y",
                 "-ss", f"{t:.2f}", "-i", str(video),
-                "-frames:v", "1", "-vf", f"scale={tw}:{th}", "-q:v", "3", str(p),
+                "-frames:v", "1",
+                "-vf", f"scale={tw}:{th}:out_range=pc,format=yuvj420p",
+                "-strict", "unofficial",
+                "-q:v", "3", str(p),
             ],
             check=True,
         )
