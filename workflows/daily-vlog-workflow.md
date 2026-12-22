@@ -34,8 +34,9 @@
    python -m creator_kit.asr <project>/footage/main_cam/CLIP.mp4 --out-dir <project>/edit/v1/assets
    ```
    - Windows 自动启用 `faster-whisper` CUDA（数秒完成），输出带词级时间戳的 `.srt` / `.transcript.json`。
-3. **脚本化剪辑与 1080p 远程审片渲染**：
+3. **脚本化剪辑、音效/动画增强与 1080p 远程审片渲染**：
    - 使用 `creator_kit.platform_hw`（`preset="review"` → `1080p @ 5M`、`+faststart`）与 `creator_kit.fonts`（macOS 苹方 / Windows 思源黑体）、`creator_kit.motion_gfx`（纯白大字软阴影字幕，字号适配手机端，无描边、无暗框）。
+   - **画面与声音丰富度**：素材充足时保持短视频快切节奏（多切景别/B-roll 与 J/L-cut，常规平均单镜约 `1.8–2.8 秒`）；积极充分调用 `20_Library/SFX/` 本地音效库对齐切镜、转场、开箱/交互动作与数据浮标（瞬态峰值 `-10 ~ -15 dBFS`，手机外放清晰可闻且不压人声，原声试听段除外）；若涉及 DIY 制作、结构讲解或后期仅拍了成品照片未补拍视频，可调用 `.agents/skills/remotion-*` 基于已有 3D 建模（`.glb`/`.step`/渲染图）生成 `3–6 秒` 3D 拆解/原理小动画，作为时间轴切镜或画中画（PiP）插入，配合成品照片的轻柔推镜补齐叙事闭环。
    - 人声约 `-16 LUFS`，有人声时 BGM `-28 ~ -30 LUFS`，无人声段 `-20 ~ -22 LUFS`，整片 `-16 LUFS`、真峰值 `≤ -1 dBTP`。
    - 保持精准有理数帧率（如 `60000/1001` 或 `30000/1001`），人声加速使用 `atempo` 保调。
 4. **自动质检与远程打点审阅**：

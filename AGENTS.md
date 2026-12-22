@@ -18,10 +18,14 @@
 3. **两阶段渲染（远程快速审片 → 定版满画质母带）**：
    - **审阅迭代版**（`--res review`）：默认导出 `1080p`、`5–6 Mbps` VBR H.264 + `+faststart`，供审片台远程零卡顿审阅与打点批注。
    - **定版发布母带**（`--res 4k`）：审片确认通过后一键切换输出 `4K`、`30 Mbps` VBR H.264（`48 kHz / 320 kbps` AAC、Rec.709），配 4:3 与 3:4 双版封面。
-4. **版本不可覆盖与全量可复现**：
-   - 每次改版新建 `edit/vN/`，保留 `build_manifest.py`、`manifest.json`、`edl.md`、`render.py`、`commands.sh`、`qc/`、`specs.md`、`report.md`。
+4. **画面丰富度与短视频节奏增强（快切镜头 + 音效库 + Remotion 3D 建模/原理动画）**：
+   - **短视频快切节奏**：素材充足时优先高频切换景别/机位与 B-roll 插切（J/L-cut 声画分离、4K 无损细节推近、动作连切），常规开箱与讲解段落平均单镜控制在约 `1.8–2.8 秒`，避免单镜头长时间静止（音箱/设备原声实听段除外，保留完整听感）。
+   - **本地共享音效库（`20_Library/SFX/`）**：剪辑时须充分调用本地 44 支音效库（`wyzowl_cc0/` 与 `wyzowl_sfx_kit/`，按 `sounds_subset.json` 的 `sync_at` 或瞬态峰值采样级对齐），为快速切镜、章节转场、开箱/插拔/按键拟音、参数浮标弹出及 Remotion 动效内部节奏点配置清晰可闻的音效（2–3 分钟短片一般 `45–75+` 处；主转场/强动作峰值 `-10 ~ -13 dBFS`，轻量浮标/微点击 `-13 ~ -16 dBFS`，经限幅器确保整片真峰值 `≤ -1.0 dBTP`、清晰有存在感且不压过人声；纯原声试听段严禁叠音效与 BGM）。
+   - **Remotion + 已有建模文件小动画（时间轴切镜 / 画中画叠加）**：当项目具备已有 3D 建模数据（`.glb` / `.step` / `.stl` / build123d 渲染资产）或需要直观解释内部堆叠、走线、系统通信链路，以及后期实物仅拍了照片未补拍视频时，优先调用仓内 `.agents/skills/remotion-*` 技能，基于**真实建模文件**（如 `@remotion/three` / Three.js 加载 `.glb` 做 3D 爆炸拆解与平滑旋转，或 React/SVG 制作数据流/架构动效）渲染对齐主工程帧率（`60000/1001`）的独立片段或透明通道画中画（PiP），插入时间轴或叠加于实拍/成品照片之上，提升画面丰富度与解释力。
+5. **版本不可覆盖与全量可复现**：
+   - 每次改版新建 `edit/vN/`，不覆盖旧版本；保留 `build_manifest.py`、`manifest.json`、`edl.md`、`render.py`、`commands.sh`、`qc/`、`specs.md`、`report.md`（若包含 Remotion 工程则一并留存于项目 `remotion/` 或 `edit/vN/remotion/` 目录）。
    - 所有私有路径、IP、API Key、Webhook 仅存于本地 `.env` 与 `local.config.json`（均被 `.gitignore` 忽略），**绝不提交到 Git**。
-5. **定版交付与安全发布**：
+6. **定版交付与安全发布**：
    - 定版后使用 `python -m creator_kit.publish_immich` 将 **4K 成片 + 4:3 / 3:4 两张封面** 同步备份到 NAS 输出目录，并通过 Immich REST API 流式上传归入目标相册（默认 `Creator_Out`），**严禁绕过 API 直接操作 Immich 存储目录**；最后由创作者在手机端手动发布至抖音等平台，避免自动化风控限流并保留原生音乐/定位能力。
 
 ---
