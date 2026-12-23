@@ -1,6 +1,6 @@
-/** Reusable letterbox-safe Figma Spatial Pin Canvas + shared top-layer Pin Popover. */
+/** Coordinates stay relative to the visible image, even when the player adds bars. */
 
-import { $, computeRegionLabel, formatPinFull, formatPinShort } from "./api.js";
+import { $, computeRegionLabel, formatPinFull, formatPinShort, noteTime } from "./api.js";
 
 const pinPopover = $("pinPopover");
 const SUPPORTS_POPOVER =
@@ -79,9 +79,9 @@ export function openPinPopover(note, idx, anchorEl, { showTime = false } = {}) {
   clearTimeout(popoverHideTimer);
   $("popPinIndex").textContent = `#${idx + 1}`;
   const timeEl = $("popPinTime");
-  if (showTime && note.timecode) {
+  if (showTime) {
     timeEl.hidden = false;
-    timeEl.textContent = note.timecode;
+    timeEl.textContent = noteTime(note);
   } else {
     timeEl.hidden = true;
   }
@@ -104,6 +104,11 @@ export function openPinPopover(note, idx, anchorEl, { showTime = false } = {}) {
 }
 
 if (pinPopover) {
+  if (!SUPPORTS_POPOVER) {
+    document.addEventListener("pointerdown", event => {
+      if (!pinPopover.contains(event.target)) closePinPopover();
+    });
+  }
   pinPopover.addEventListener("pointerenter", () => clearTimeout(popoverHideTimer));
   pinPopover.addEventListener("pointerleave", (e) => {
     if (e.pointerType !== "mouse") return;
@@ -129,7 +134,6 @@ export class PinCanvas {
     stageBox,
     mediaEl,
     pinLayer,
-    scrollContainer = null,
     isVideo = false,
     getIntrinsicSize,
     onPlacePin,
@@ -158,16 +162,15 @@ export class PinCanvas {
     this._ro.observe(stageBox);
     this._ro.observe(mediaEl);
     window.addEventListener("resize", () => this.syncBounds());
-    if (scrollContainer) {
-      scrollContainer.addEventListener("scroll", () => this.syncBounds(), { passive: true });
-    }
-
     this._bindPointerEvents();
   }
 
   setArmed(armed) {
     this.stageBox.classList.toggle("pin-armed", Boolean(armed));
-    if (!armed) this.crosshairChip.hidden = true;
+    if (!armed) {
+      this._lastHover = null;
+      this.crosshairChip.hidden = true;
+    }
   }
 
   syncBounds() {
@@ -181,9 +184,12 @@ export class PinCanvas {
       return;
     }
 
-    const scale = Math.min(elRect.width / natW, elRect.height / natH);
-    const rw = natW * scale;
-    const rh = natH * scale;
+    // A transcoded file can have slightly different rounding from the original.
+    const displayW = this.mediaEl.videoWidth || natW;
+    const displayH = this.mediaEl.videoHeight || natH;
+    const scale = Math.min(elRect.width / displayW, elRect.height / displayH);
+    const rw = displayW * scale;
+    const rh = displayH * scale;
     const left = elRect.left - stageRect.left + (elRect.width - rw) / 2;
     const top = elRect.top - stageRect.top + (elRect.height - rh) / 2;
 
@@ -208,8 +214,8 @@ export class PinCanvas {
     return {
       x_pct: xPct,
       y_pct: yPct,
-      px_x: mediaW > 0 ? Math.round(rx * mediaW) : 0,
-      px_y: mediaH > 0 ? Math.round(ry * mediaH) : 0,
+      px_x: Math.round(xPct / 100 * mediaW),
+      px_y: Math.round(yPct / 100 * mediaH),
       media_w: mediaW,
       media_h: mediaH,
       region: computeRegionLabel(xPct, yPct),
@@ -246,11 +252,13 @@ export class PinCanvas {
   }
 
   /** Rebuild DOM pins ONLY when notes list or draft pin changes (zero churn on video playback). */
-  setData({ notes, draftPin, activeNoteId, showAllPins, currentTime = 0 }) {
+  setData({ notes, draftPin, draftTime, activeNoteId, currentTime = 0 }) {
+    if (this.markersRoot.contains(popoverAnchorEl)) closePinPopover();
     this.notes = notes || [];
     this.draftPin = draftPin || null;
     this.activeNoteId = activeNoteId || null;
-    if (typeof showAllPins === "boolean") this.showAllPins = showAllPins;
+    this.draftTime = draftTime;
+    this.draftMarker = null;
 
     this.markersRoot.textContent = "";
     this.markerNodes.clear();
@@ -266,7 +274,7 @@ export class PinCanvas {
       if (n.pin.y_pct < 12) btn.dataset.flipY = "true";
       if (n.pin.x_pct > 88) btn.dataset.flipX = "true";
       btn.textContent = String(idx + 1);
-      const timePart = this.isVideo && n.timecode ? `${n.timecode} · ` : "";
+      const timePart = this.isVideo ? `${noteTime(n)} · ` : "";
       btn.setAttribute("aria-label", `批注 #${idx + 1} · ${timePart}${formatPinShort(n.pin)}：${n.text}`);
 
       btn.addEventListener("click", (e) => {
@@ -297,6 +305,7 @@ export class PinCanvas {
       if (this.draftPin.x_pct > 88) draft.dataset.flipX = "true";
       draft.textContent = "+";
       this.markersRoot.appendChild(draft);
+      this.draftMarker = draft;
     }
 
     this.syncTimeVisibility(currentTime);
@@ -304,13 +313,17 @@ export class PinCanvas {
 
   /** Fast O(N) class-toggle pass safe to call on every timeupdate without touching DOM structure. */
   syncTimeVisibility(currentTime = 0) {
+    if (this.draftMarker) {
+      this.draftMarker.hidden = this.isVideo && Math.abs(this.draftTime - currentTime) > 1.5;
+    }
     for (const { el, note } of this.markerNodes.values()) {
       const isActive = this.activeNoteId === note.id;
       const nearTime = !this.isVideo || Math.abs((Number(note.time_s) || 0) - currentTime) <= 1.5;
-      const visible = !this.isVideo || this.showAllPins || nearTime || isActive;
+      const visible = this.showAllPins || nearTime;
+      if (!visible && popoverAnchorEl === el) closePinPopover();
       el.classList.toggle("is-hidden", !visible);
-      el.classList.toggle("is-dimmed", this.isVideo && !nearTime && !isActive);
-      el.classList.toggle("is-highlighted", isActive);
+      el.classList.toggle("is-dimmed", !nearTime);
+      el.classList.toggle("is-highlighted", isActive && nearTime);
     }
   }
 

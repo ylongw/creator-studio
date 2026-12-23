@@ -1,218 +1,336 @@
-/** Shared right-rail Figma Comments Panel + AI-ready structured export for both Video and Cover views. */
+import { $, apiJson, copyText, detectDeviceLabel, fmtTime, formatPinFull, noteTime, showToast } from "./api.js";
+import { showTab } from "./assets.js";
+import { icon } from "./icons.js";
+import { closePinPopover, openPinPopover, setPopoverActions } from "./pin-canvas.js";
 
-import { $, copyText, fmtTime, formatPinFull, formatPinShort, showToast } from "./api.js";
+const input = $("noteInput");
+const list = $("notesList");
+const confirmDelete = $("deleteDialog");
+
+function action(name, label, onClick) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.title = label;
+  button.setAttribute("aria-label", label);
+  button.append(icon(name));
+  button.onclick = onClick;
+  return button;
+}
+
+function submitShortcut(e) {
+  if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.isComposing) {
+    e.preventDefault();
+    e.target.form.requestSubmit();
+  }
+}
 
 export class CommentsPanel {
-  constructor({ onJumpNote, onDeleteNote, onSubmitNote, onLockTime, onPickSpot, onClearDraftPin, onInputFocus }) {
-    this.onJumpNote = onJumpNote;
-    this.onDeleteNote = onDeleteNote;
-    this.onSubmitNote = onSubmitNote;
-    this.onLockTime = onLockTime;
-    this.onPickSpot = onPickSpot;
-    this.onClearDraftPin = onClearDraftPin;
-    this.onInputFocus = onInputFocus;
-
-    this.mode = "video"; // "video" | "cover"
+  constructor({ reveal, onCountChange }) {
+    this.reveal = reveal;
+    this.onCountChange = onCountChange;
+    this.drafts = new Map();
+    this.pending = new Map();
     this.notes = [];
-    this.activeNoteId = null;
-    this.contextMeta = null;
-
-    this._bindEvents();
-  }
-
-  _bindEvents() {
-    $("pinTimeBtn").addEventListener("click", () => this.onLockTime?.());
-    $("pickSpotBtn").addEventListener("click", () => this.onPickSpot?.());
-    $("clearDraftPinBtn").addEventListener("click", () => this.onClearDraftPin?.());
-    $("noteInput").addEventListener("focus", () => this.onInputFocus?.());
-
-    $("noteInput").addEventListener("keydown", (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-        e.preventDefault();
-        $("noteForm").requestSubmit();
-      }
-    });
-
-    $("noteForm").addEventListener("submit", (e) => {
+    $("pinTimeBtn").onclick = () => this.lockTime();
+    $("clearDraftPinBtn").onclick = () => this.clearPin();
+    $("copyNotesBtn").onclick = () => this.copyAllForAI();
+    input.onfocus = () => {
+      if (!this.isVideo) return;
+      if (this.draft.time == null) this.draft.time = this.view.time;
+      if ($("pauseOnFocus").checked) this.view.pause();
+      this.syncTime();
+    };
+    input.oninput = () => {
+      this.draft.text = input.value;
+      if (this.isVideo && this.draft.time == null) this.draft.time = this.view.time;
+      $("submitNoteBtn").disabled = !input.value.trim();
+    };
+    input.onblur = () => {
+      if (!this.draft.text && !this.draft.pin) this.draft.time = null;
+    };
+    input.onkeydown = submitShortcut;
+    $("noteForm").onsubmit = e => {
       e.preventDefault();
-      const text = $("noteInput").value.trim();
-      if (!text) return;
-      this.onSubmitNote?.(text);
+      if (!this.item || !input.value.trim()) return;
+      const body = { text: input.value.trim(), device: detectDeviceLabel() };
+      if (this.isVideo) body.time_s = this.draft.time ?? this.view.time;
+      if (this.draft.pin) body.pin = this.draft.pin;
+      this.save("POST", body);
+    };
+    setPopoverActions({
+      onFocusList: id => {
+        this.showNotes();
+        this.highlight(id, true);
+      },
+      onDelete: id => this.remove(id),
     });
-
-    $("copyNotesBtn").addEventListener("click", () => this.copyAllForAI());
   }
 
-  setMode(mode) {
-    this.mode = mode;
-    const isVideo = mode === "video";
-    $("pinTimeBtn").hidden = !isVideo;
-    $("pickSpotBtn").hidden = !isVideo;
-    $("pauseOnFocusWrap").hidden = !isVideo;
-    $("inspTab-assets").hidden = !isVideo;
-    if (!isVideo) {
-      this.activateInspectorTab("notes");
+  showNotes() {
+    this.reveal();
+    showTab("notes");
+  }
+
+  async select(view, project, item) {
+    this.request?.abort();
+    const request = new AbortController();
+    this.request = request;
+    this.view = view;
+    this.isVideo = view.pinCanvas.isVideo;
+    this.item = item;
+    this.project = project;
+    this.activeId = null;
+    this.notes = [];
+    this.draft = this.drafts.get(item?.rel) || {};
+    if (item) this.drafts.set(item.rel, this.draft);
+    $("pinTimeBtn").hidden = $("pauseOnFocusWrap").hidden = !this.isVideo;
+    $("inspTab-qc").hidden = $("inspTab-docs").hidden = !this.isVideo;
+    if (!this.isVideo) showTab("notes");
+    this.render(item ? "加载中…" : "暂无批注");
+    if (!item) return;
+    // On returning to a file, read after any write still in flight for that file.
+    await this.pending.get(item.rel)?.catch(() => {});
+    if (request.signal.aborted) return;
+    try {
+      const result = await apiJson("/api/notes?path=" + encodeURIComponent(item.rel), { signal: request.signal });
+      if (request.signal.aborted) return;
+      this.applyNotes(result.notes);
+    } catch (error) {
+      if (!request.signal.aborted) this.render("读取失败 · " + error.message);
     }
-    $("commentsHint").textContent = isVideo ? "按时间码排序 · 支持画面像素坐标" : "按落点顺序 · 点击封面直接标注";
-    $("noteInput").placeholder = isVideo
-      ? "输入修改意见（可先点「画面打点」选像素，Cmd+Enter 保存）…"
-      : "输入封面修改意见（点击左侧封面任意位置落点，Cmd+Enter 保存）…";
   }
 
-  activateInspectorTab(tabKey) {
-    document.querySelectorAll(".insp-tab").forEach((t) => {
-      const active = t.dataset.insp === tabKey;
-      t.classList.toggle("active", active);
-      t.setAttribute("aria-selected", String(active));
-    });
-    document.querySelectorAll(".insp-panel").forEach((p) => {
-      p.hidden = p.id !== `inspPanel-${tabKey}`;
-    });
-  }
-
-  setPinnedTime(sec) {
-    $("pinnedTime").textContent = fmtTime(sec);
-  }
-
-  setDraftPin(pin) {
-    const badge = $("draftPinBadge");
-    if (pin) {
-      badge.hidden = false;
-      $("draftPinText").textContent = formatPinShort(pin);
-    } else {
-      badge.hidden = true;
-      $("draftPinText").textContent = "";
+  applyNotes(notes) {
+    this.notes = notes;
+    if (this.item.notes_count !== notes.length) {
+      this.item.notes_count = notes.length;
+      this.onCountChange();
     }
+    this.render();
   }
 
-  clearInput() {
-    $("noteInput").value = "";
+  syncTime() {
+    if (this.isVideo) $("pinnedTime").textContent = fmtTime(this.draft.time ?? this.view.time);
+  }
+
+  lockTime() {
+    if (!this.isVideo || !this.item) return;
+    this.draft.time = this.view.time;
+    if (this.draft.pin) this.renderPins();
+    this.syncTime();
+    this.focusInput();
   }
 
   focusInput() {
-    $("noteInput").focus({ preventScroll: true });
+    this.showNotes();
+    input.focus({ preventScroll: true });
+    if (input.getBoundingClientRect().bottom > innerHeight) input.scrollIntoView({ block: "nearest" });
   }
 
-  setActiveNote(noteId, { scrollIntoView = false } = {}) {
-    this.activeNoteId = noteId;
-    document.querySelectorAll(".note-card").forEach((el) => {
-      const hit = el.dataset.noteId === noteId;
-      el.classList.toggle("active-note", hit);
-      if (hit && scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  placePin(pin) {
+    if (!this.item || this.pending.has(this.item.rel)) return;
+    this.draft.pin = pin;
+    if (this.isVideo) this.draft.time = this.view.time;
+    this.updateComposer();
+    this.renderPins();
+    this.focusInput();
+  }
+
+  clearPin() {
+    this.draft.pin = null;
+    this.updateComposer();
+    this.renderPins();
+  }
+
+  updateComposer() {
+    const busy = this.pending.has(this.item?.rel);
+    input.disabled = !this.item;
+    input.readOnly = busy;
+    input.value = this.draft.text || "";
+    $("submitNoteBtn").disabled = busy || !input.value.trim();
+    $("pinTimeBtn").disabled = busy || !this.item;
+    $("clearDraftPinBtn").disabled = busy;
+    const pin = this.draft.pin;
+    $("clearDraftPinBtn").hidden = !pin;
+    if (pin) $("draftPinText").textContent = pin.px_x + ", " + pin.px_y;
+    this.syncTime();
+  }
+
+  renderPins() {
+    this.view.pinCanvas.setData({
+      notes: this.notes,
+      draftPin: this.draft.pin,
+      draftTime: this.draft.time,
+      activeNoteId: this.activeId,
+      currentTime: this.view.time,
     });
   }
 
-  render(notes, contextMeta) {
-    this.notes = notes || [];
-    this.contextMeta = contextMeta || null;
-    const count = String(this.notes.length);
-    $("notesBadge").textContent = count;
-    $("topbarNotesBadge").textContent = count;
-
-    const ol = $("notesList");
-    ol.textContent = "";
-
-    if (!this.notes.length) {
-      const li = document.createElement("li");
-      li.className = "note-empty";
-      li.textContent =
-        this.mode === "cover"
-          ? "这张封面还没有批注。\n直接在左侧封面点击任意位置即可落点记录像素坐标。"
-          : "当前版本还没有批注。\n按 C 或点「📍 画面打点」即可在画面任意像素位置打点批注。";
-      ol.appendChild(li);
-      return;
+  highlight(id, scroll) {
+    this.activeId = id;
+    this.view.pinCanvas.activeNoteId = id;
+    this.view.pinCanvas.syncTimeVisibility(this.view.time);
+    for (const row of list.children) {
+      const active = row.dataset.noteId === id;
+      row.classList.toggle("active-note", active);
+      if (active && scroll) row.scrollIntoView({ block: "nearest" });
     }
+  }
 
-    this.notes.forEach((n, idx) => {
-      const li = document.createElement("li");
-      li.className = "note-card" + (this.activeNoteId === n.id ? " active-note" : "");
-      li.dataset.noteId = n.id;
+  jump(note, fromList = true) {
+    this.view.focusNote(note);
+    this.highlight(note.id, !fromList);
+    if (!fromList || !note.pin) return;
+    const entry = this.view.pinCanvas.pulsePin(note.id);
+    if (entry) openPinPopover(note, entry.idx, entry.el, { showTime: this.isVideo });
+  }
 
-      const head = document.createElement("div");
-      head.className = "note-card-head";
-
-      const badges = document.createElement("div");
-      badges.className = "note-card-badges";
-
-      const num = document.createElement("span");
-      num.className = "pin-num-pill" + (n.pin ? "" : " no-pin");
-      num.textContent = `#${idx + 1}`;
-      badges.appendChild(num);
-
-      const jumpBtn = document.createElement("button");
-      jumpBtn.type = "button";
-      jumpBtn.className = "note-jump-btn";
-      jumpBtn.textContent = this.mode === "video" ? n.timecode || fmtTime(n.time_s) : n.pin ? formatPinShort(n.pin) : "整图";
-      jumpBtn.title = this.mode === "video" ? "跳转时间点并高亮图钉" : "高亮封面图钉";
-      jumpBtn.addEventListener("click", () => this.onJumpNote?.(n, idx));
-      badges.appendChild(jumpBtn);
-
-      if (n.pin && this.mode === "video") {
-        const coord = document.createElement("code");
-        coord.className = "coord-code";
-        coord.textContent = formatPinShort(n.pin);
-        badges.appendChild(coord);
+  render(message = "暂无批注") {
+    this.updateComposer();
+    this.renderPins();
+    const count = this.notes.length;
+    $("notesBadge").textContent = count || "";
+    $("topbarNotesBadge").hidden = !count;
+    $("topbarNotesBadge").textContent = count;
+    $("copyNotesBtn").disabled = !count;
+    list.replaceChildren();
+    if (!count) {
+      const empty = document.createElement("li");
+      empty.className = "empty";
+      empty.append(icon("comments"), message);
+      list.append(empty);
+    }
+    this.notes.forEach((note, i) => {
+      const row = document.createElement("li");
+      row.className = "note-card";
+      row.dataset.noteId = note.id;
+      row.classList.toggle("resolved", Boolean(note.resolved));
+      row.classList.toggle("active-note", note.id === this.activeId);
+      const header = document.createElement("div");
+      header.className = "note-head";
+      const jump = document.createElement("button");
+      jump.className = "note-jump-btn";
+      jump.title = [note.created_at, note.device, note.pin && formatPinFull(note.pin)].filter(Boolean).join(" · ");
+      jump.onclick = () => this.jump(note);
+      if (note.pin) {
+        const number = document.createElement("span");
+        number.className = "pin-num-pill";
+        number.textContent = i + 1;
+        jump.append(number);
       }
+      const anchor = document.createElement("code");
+      if (this.isVideo) anchor.textContent = noteTime(note);
+      else anchor.textContent = note.pin ? note.pin.px_x + ", " + note.pin.px_y : "整图";
+      jump.append(anchor);
 
-      head.appendChild(badges);
-
-      const del = document.createElement("button");
-      del.type = "button";
-      del.className = "note-del-btn";
-      del.textContent = "删除";
-      del.setAttribute("aria-label", `删除批注 #${idx + 1}`);
-      del.addEventListener("click", () => this.onDeleteNote?.(n.id));
-      head.appendChild(del);
-
+      const resolve = action("resolve", note.resolved ? "重新打开" : "标为已解决", () =>
+        this.save("PATCH", { id: note.id, resolved: !note.resolved }));
+      resolve.setAttribute("aria-pressed", Boolean(note.resolved));
+      const edit = action("edit", "编辑批注", () => this.edit(row, note));
+      const remove = action("trash", "删除批注", () => this.remove(note.id));
+      remove.className = "danger";
+      header.append(jump, resolve, edit, remove);
       const text = document.createElement("p");
       text.className = "note-text";
-      text.textContent = n.text;
-
-      const foot = document.createElement("div");
-      foot.className = "note-foot";
-      const meta = document.createElement("span");
-      meta.className = "muted-xs";
-      meta.textContent = `${n.created_at || ""}${n.device ? ` · ${n.device}` : ""}`;
-      foot.appendChild(meta);
-
-      if (n.pin && this.mode === "cover") {
-        const pct = document.createElement("span");
-        pct.className = "muted-xs";
-        pct.textContent = `${Number(n.pin.x_pct).toFixed(1)}%, ${Number(n.pin.y_pct).toFixed(1)}%`;
-        foot.appendChild(pct);
-      }
-
-      li.appendChild(head);
-      li.appendChild(text);
-      li.appendChild(foot);
-      ol.appendChild(li);
+      text.textContent = note.text;
+      row.append(header, text);
+      list.append(row);
     });
+  }
+
+  edit(row, note) {
+    if (row.querySelector("form")) return;
+    const form = document.createElement("form");
+    const field = document.createElement("textarea");
+    field.setAttribute("aria-label", "编辑批注");
+    field.value = note.text;
+    field.rows = 3;
+    field.required = true;
+    field.maxLength = 1500;
+    const buttons = document.createElement("div");
+    buttons.className = "edit-actions";
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.textContent = "取消";
+    const submit = document.createElement("button");
+    submit.className = "primary";
+    submit.textContent = "保存";
+    buttons.append(cancel, submit);
+    form.append(field, buttons);
+    const text = row.querySelector("p");
+    text.replaceWith(form);
+    cancel.onclick = () => form.replaceWith(text);
+    field.onkeydown = e => {
+      if (e.key === "Escape") cancel.click();
+      else submitShortcut(e);
+    };
+    form.onsubmit = e => {
+      e.preventDefault();
+      if (field.value.trim()) this.save("PATCH", { id: note.id, text: field.value.trim() });
+    };
+    field.focus();
+  }
+
+  remove(id) {
+    const note = this.notes.find(n => n.id === id);
+    if (!note) return;
+    $("deleteText").textContent = note.text;
+    confirmDelete.returnValue = "";
+    confirmDelete.onclose = () => {
+      if (confirmDelete.returnValue === "delete" && this.notes.includes(note)) this.save("DELETE", { id });
+    };
+    confirmDelete.showModal();
+  }
+
+  async save(method, fields) {
+    const item = this.item;
+    const path = item.rel;
+    if (this.pending.has(path)) return;
+    this.request.abort();
+    closePinPopover();
+    const params = new URLSearchParams({ path, id: fields.id });
+    const write = method === "DELETE"
+      ? apiJson("/api/notes?" + params, { method })
+      : apiJson("/api/notes", {
+          method, headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path, ...fields }),
+        });
+    this.pending.set(path, write);
+    this.updateComposer();
+    try {
+      const result = await write;
+      if (method === "POST") this.drafts.delete(path);
+      if (this.item?.rel !== path) {
+        item.notes_count = result.notes.length;
+        this.onCountChange();
+        return;
+      }
+      if (method === "POST") {
+        this.draft = {};
+        this.drafts.set(path, this.draft);
+      }
+      this.activeId = result.note?.id;
+      this.applyNotes(result.notes);
+      if (this.activeId) this.highlight(this.activeId, true);
+    } catch (error) {
+      showToast("保存失败 · " + error.message);
+    } finally {
+      this.pending.delete(path);
+      if (this.item?.rel === path) this.updateComposer();
+    }
   }
 
   copyAllForAI() {
-    if (!this.notes.length || !this.contextMeta) {
-      showToast("当前内容还没有批注");
-      return;
-    }
-    const { projectId, label, fileName, width, height } = this.contextMeta;
-    const resTag = width && height ? ` · ${width}×${height}` : "";
-    let header = "";
-    let body = "";
-    if (this.mode === "cover") {
-      header = `封面审阅反馈（${projectId} / ${label} · ${fileName}${resTag}）：\n`;
-      body = this.notes
-        .map((n, i) => `${i + 1}. ${n.pin ? `${formatPinFull(n.pin)} ` : ""}${n.text}`)
-        .join("\n");
-    } else {
-      header = `视频审片反馈（${projectId} / ${label} · ${fileName}${resTag}）：\n`;
-      body = this.notes
-        .map((n, i) => {
-          const tc = n.timecode || fmtTime(n.time_s);
-          const pinPart = n.pin ? ` ${formatPinFull(n.pin)}` : "";
-          return `${i + 1}. [${tc}]${pinPart} ${n.text}`;
-        })
-        .join("\n");
-    }
-    copyText(header + body, "已复制带像素坐标的全部批注，可直接粘贴给 AI");
+    const item = this.item;
+    const label = item.version_label || item.short_label;
+    const kind = this.isVideo ? "视频审片反馈" : "封面审阅反馈";
+    const size = item.width && item.height ? " · " + item.width + "×" + item.height : "";
+    const header = kind + "（" + this.project.id + " / " + label + " · " + item.name + size + "）";
+    const lines = this.notes.map((note, i) => {
+      const tc = this.isVideo ? "[" + noteTime(note) + "]" : "";
+      return [(i + 1) + ".", note.resolved ? "[已解决]" : "", tc, formatPinFull(note.pin), note.text]
+        .filter(Boolean).join(" ");
+    });
+    copyText([header, ...lines].join("\n"), "已复制全部批注");
   }
 }

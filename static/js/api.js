@@ -17,10 +17,14 @@ export async function apiJson(url, opts) {
 }
 
 export function fmtTime(sec) {
-  const s = Math.max(0, Number(sec) || 0);
-  const m = Math.floor(s / 60);
-  const rem = s - m * 60;
-  return `${String(m).padStart(2, "0")}:${rem.toFixed(1).padStart(4, "0")}`;
+  const ticks = Math.round(Math.max(0, Number(sec) || 0) * 100);
+  const minutes = String(Math.floor(ticks / 6000)).padStart(2, "0");
+  const seconds = ((ticks % 6000) / 100).toFixed(2).padStart(5, "0");
+  return minutes + ":" + seconds;
+}
+
+export function noteTime(note) {
+  return note.time_s == null && note.timecode ? note.timecode : fmtTime(note.time_s);
 }
 
 export function computeRegionLabel(xPct, yPct) {
@@ -79,7 +83,7 @@ function legacyCopy(text) {
   const field = Object.assign(document.createElement("textarea"), { value: text });
   field.setAttribute("readonly", "");
   field.style.cssText = "position:fixed;inset-block-start:0;inset-inline-start:0;opacity:0;font-size:16px;";
-  document.body.append(field);
+  (document.querySelector("dialog[open]") || document.body).append(field);
   field.focus({ preventScroll: true });
   field.select();
   field.setSelectionRange(0, text.length);

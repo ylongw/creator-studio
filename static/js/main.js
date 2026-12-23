@@ -1,366 +1,221 @@
-/** Application bootstrap, two-page History router (/ vs /covers), collapsible rails, share dialog, and shortcuts. */
-
-import { initThemeToggle, initToolbarAccessibility, installDialogLightDismissFallback } from "./a11y.js";
+import { initThemeToggle, installDialogLightDismissFallback } from "./a11y.js";
 import { $, apiJson, copyText, showToast } from "./api.js";
+import { setAssets } from "./assets.js";
 import { CommentsPanel } from "./comments-panel.js";
 import { CoverStudioView } from "./cover-view.js";
-import { closePinPopover, isPinPopoverOpen, setPopoverActions } from "./pin-canvas.js";
+import { icon, installIcons } from "./icons.js";
+import { mediaURL, renderProjects, renderStrip, routeURL } from "./library.js";
+import { closePinPopover, isPinPopoverOpen } from "./pin-canvas.js";
 import { VideoStudioView } from "./video-view.js";
 
-const appState = {
-  route: "video", // "video" | "covers"
-  projects: [],
-  info: null,
-};
-
-const studioShell = $("studioShell");
-const drawerBackdrop = $("drawerBackdrop");
-
-// Install progressive accessibility & dialog fallbacks
-installDialogLightDismissFallback($("copyFallbackDialog"));
-installDialogLightDismissFallback($("lightboxDialog"));
-installDialogLightDismissFallback($("shareDialog"));
-initToolbarAccessibility($("videoToolbar"));
-initToolbarAccessibility($("coverToolbar"));
+installIcons();
 initThemeToggle($("themeToggleBtn"));
+for (const dialog of document.querySelectorAll("dialog[closedby]")) installDialogLightDismissFallback(dialog);
 
-// Shared right-rail comments controller delegating to active page view
-let videoView = null;
-let coverView = null;
+const shell = $("studioShell");
+const drawer = $("projectDrawer");
+const narrow = matchMedia("(max-width: 1150px)");
+const remembered = { video: new Map(), covers: new Map() };
+let projects = [];
+let info;
+let project;
+let selected;
+let covers = false;
 
-function activeView() {
-  return appState.route === "covers" ? coverView : videoView;
+function showInspector(open) {
+  shell.classList.toggle("right-collapsed", !open);
+  $("rightRailToggle").setAttribute("aria-expanded", open);
+  if (open && $("rightRail").getBoundingClientRect().top >= innerHeight) {
+    $("rightRail").scrollIntoView({ block: "nearest" });
+  }
 }
 
 const comments = new CommentsPanel({
-  onJumpNote: (note) => activeView().jumpToNote(note),
-  onDeleteNote: (id) => activeView().deleteNote(id),
-  onSubmitNote: (text) => activeView().submitNote(text),
-  onLockTime: () => videoView.lockCurrentTime(),
-  onPickSpot: () => videoView.setPinMode(true, { pauseVideo: true, toast: true }),
-  onClearDraftPin: () => {
-    activeView().setDraftPin(null);
-    showToast("已清除当前画面选点");
-  },
-  onInputFocus: () => {
-    if (appState.route === "video") videoView.handleInputFocus();
+  reveal: () => showInspector(true),
+  onCountChange: () => {
+    renderList();
+    if (selected) renderStrip(files(project), selected, covers, false);
   },
 });
+const videoView = new VideoStudioView(comments);
+const coverView = new CoverStudioView(comments);
 
-setPopoverActions({
-  onFocusList: (nid) => activeView().highlightNote(nid, { scrollList: true }),
-  onDelete: (nid) => activeView().deleteNote(nid),
-});
-
-function closeMobileDrawer() {
-  studioShell.classList.remove("drawer-open");
-  drawerBackdrop.hidden = true;
+function files(group) {
+  return covers ? group.covers : group.videos;
 }
 
-function renderActiveLeftRail() {
-  const filter = $("projectFilter").value || "";
-  if (appState.route === "covers") {
-    coverView.renderLeftRail(appState.projects, filter);
-  } else {
-    videoView.renderLeftRail(appState.projects, filter);
-  }
+function renderList() {
+  renderProjects(projects, covers, project, covers ? remembered.covers : remembered.video);
 }
 
-function updateCoverCountBadge() {
-  const totalCovers = appState.projects.reduce((acc, p) => acc + (p.covers?.length || 0), 0);
-  const badge = $("navCoverCount");
-  if (totalCovers > 0) {
-    badge.hidden = false;
-    badge.textContent = String(totalCovers);
-  } else {
-    badge.hidden = true;
-  }
+function syncDrawer() {
+  if (!narrow.matches && drawer.open) drawer.close();
+  if (!drawer.open && drawer.contains($("leftRail"))) shell.prepend($("leftRail"));
+  const open = narrow.matches ? drawer.open : !shell.classList.contains("left-collapsed");
+  $("leftRailToggle").setAttribute("aria-expanded", open);
 }
 
-videoView = new VideoStudioView({
-  comments,
-  onMetaUpdated: () => renderActiveLeftRail(),
-  onCloseDrawer: closeMobileDrawer,
-});
-
-coverView = new CoverStudioView({
-  comments,
-  onMetaUpdated: () => renderActiveLeftRail(),
-  onCloseDrawer: closeMobileDrawer,
-});
-
-// Inspector top tabs (批注 vs 质检 & EDL)
-document.querySelectorAll(".insp-tab").forEach((tab) => {
-  tab.addEventListener("click", () => comments.activateInspectorTab(tab.dataset.insp));
-});
-
-// Collapsible Left & Right Rails (desktop toggle >= 1280px, slide-over drawer < 1280px)
-function toggleLeftRail() {
-  const isDrawerMode = window.matchMedia("(max-width: 1279px)").matches;
-  if (isDrawerMode) {
-    const open = studioShell.classList.toggle("drawer-open");
-    drawerBackdrop.hidden = !open;
-    $("leftRailToggle").setAttribute("aria-expanded", String(open));
-  } else {
-    const collapsed = studioShell.classList.toggle("left-collapsed");
-    $("leftRailToggle").setAttribute("aria-expanded", String(!collapsed));
-    requestAnimationFrame(() => activeView().pinCanvas.syncBounds());
-  }
+function toggleProjects() {
+  if (narrow.matches) {
+    drawer.append($("leftRail"));
+    drawer.showModal();
+    $("leftRailList").querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
+  } else shell.classList.toggle("left-collapsed");
+  syncDrawer();
 }
 
-// Keep initial aria-expanded accurate for iPad/medium viewports where left rail starts as a closed drawer
-if (window.matchMedia("(max-width: 1279px)").matches) {
-  $("leftRailToggle").setAttribute("aria-expanded", "false");
-}
+$("leftRailToggle").onclick = toggleProjects;
+$("leftRailClose").onclick = () => drawer.close();
+drawer.onclose = syncDrawer;
+narrow.addEventListener("change", syncDrawer);
+syncDrawer();
+$("rightRailToggle").onclick = () => showInspector(shell.classList.contains("right-collapsed"));
+$("projectFilter").oninput = renderList;
 
-function toggleRightRail() {
-  const collapsed = studioShell.classList.toggle("right-collapsed");
-  $("rightRailToggle").setAttribute("aria-expanded", String(!collapsed));
-  requestAnimationFrame(() => activeView().pinCanvas.syncBounds());
-}
-
-$("leftRailToggle").addEventListener("click", toggleLeftRail);
-$("leftRailClose").addEventListener("click", closeMobileDrawer);
-drawerBackdrop.addEventListener("click", closeMobileDrawer);
-$("rightRailToggle").addEventListener("click", toggleRightRail);
-
-// Two-Page History Router (/ for Cinema Video Studio, /covers for Dedicated Cover Studio)
-async function switchRoute(route, { pushHistory = true, targetRel = null } = {}) {
+function selectMedia(nextCovers, path, { push = true, refresh = false } = {}) {
   closePinPopover();
-  appState.route = route === "covers" ? "covers" : "video";
-  const isCovers = appState.route === "covers";
+  if (drawer.open) drawer.close();
+  const routeChanged = nextCovers !== covers;
+  covers = nextCovers;
+  if (covers) videoView.deactivate();
+  if (routeChanged) $("projectFilter").value = "";
+  const source = covers ? remembered.covers : remembered.video;
+  const explicit = path && projects.find(group => files(group).some(file => file.rel === path));
+  const related = projects.find(group => group.id === project?.id && files(group).length);
+  const group = explicit || related || projects.find(group => files(group).length);
+  const list = group ? files(group) : [];
+  const wanted = explicit ? path : source.get(group?.id);
+  const item = list.find(file => file.rel === wanted) || list[0];
+  const sameGroup = !routeChanged && group?.id === project?.id;
+  project = group;
+  selected = item;
+  if (item) source.set(project.id, item.rel);
 
-  if (isCovers) videoView.pauseIfPlaying();
-
-  $("videoPage").hidden = isCovers;
-  $("coverPage").hidden = !isCovers;
-
-  if (isCovers) {
-    $("navCoverLink").setAttribute("aria-current", "page");
-    $("navVideoLink").removeAttribute("aria-current");
-    $("leftRailTitle").textContent = "封面画廊";
-    $("projectFilter").placeholder = "搜索项目或封面…";
-  } else {
-    $("navVideoLink").setAttribute("aria-current", "page");
-    $("navCoverLink").removeAttribute("aria-current");
-    $("leftRailTitle").textContent = "视频项目";
-    $("projectFilter").placeholder = "搜索项目或版本…";
+  const url = routeURL(item, covers);
+  if (push && location.pathname + location.search !== url) history.pushState(null, "", url);
+  else if (!push) history.replaceState(null, "", url);
+  for (const link of document.querySelectorAll(".page-nav a")) {
+    if ((link.dataset.route === "covers") === covers) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
   }
 
-  comments.setMode(isCovers ? "cover" : "video");
-  renderActiveLeftRail();
-
-  if (isCovers) {
-    // Pick requested cover, or current video project's cover, or first project with covers
-    let pickedProj = null;
-    let pickedCov = null;
-    const want = targetRel || coverView.cover?.rel || null;
-    if (want) {
-      for (const p of appState.projects) {
-        const hit = (p.covers || []).find((c) => c.rel === want);
-        if (hit) {
-          pickedProj = p;
-          pickedCov = hit;
-          break;
-        }
-      }
-    }
-    if (!pickedProj && videoView.project?.covers?.length) {
-      pickedProj = videoView.project;
-      pickedCov = pickedProj.covers[0];
-    }
-    if (!pickedProj) {
-      pickedProj = appState.projects.find((p) => p.covers?.length) || null;
-      pickedCov = pickedProj?.covers[0] || null;
-    }
-
-    if (pickedProj && pickedCov) {
-      const nextUrl = `/covers?c=${encodeURIComponent(pickedCov.rel)}`;
-      if (pushHistory) window.history.pushState({ route: "covers" }, "", nextUrl);
-      await coverView.select(pickedProj, pickedCov, { updateUrl: !pushHistory });
-    } else {
-      if (pushHistory) window.history.pushState({ route: "covers" }, "", "/covers");
-      $("covProjectName").textContent = "暂无封面";
-      $("covTitle").textContent = "项目目录内暂未发现封面图";
-      comments.render([], null);
-    }
-  } else {
-    let pickedProj = null;
-    let pickedVid = null;
-    const want = targetRel || videoView.video?.rel || null;
-    if (want) {
-      for (const p of appState.projects) {
-        const hit = (p.videos || []).find((v) => v.rel === want);
-        if (hit) {
-          pickedProj = p;
-          pickedVid = hit;
-          break;
-        }
-      }
-    }
-    if (!pickedProj && coverView.project?.videos?.length) {
-      pickedProj = coverView.project;
-      pickedVid = pickedProj.videos[0];
-    }
-    if (!pickedProj) {
-      pickedProj = appState.projects.find((p) => p.videos?.length) || null;
-      pickedVid = pickedProj?.videos[0] || null;
-    }
-
-    if (pickedProj && pickedVid) {
-      const nextUrl = `/?v=${encodeURIComponent(pickedVid.rel)}`;
-      if (pushHistory) window.history.pushState({ route: "video" }, "", nextUrl);
-      await videoView.select(pickedProj, pickedVid, { preserveTime: false, updateUrl: !pushHistory });
-    } else {
-      if (pushHistory) window.history.pushState({ route: "video" }, "", "/");
-      $("vidProjectName").textContent = "暂无视频";
-      $("vidTitle").textContent = "项目目录内暂未发现视频";
-      comments.render([], null);
-    }
+  const view = covers ? coverView : videoView;
+  $("videoPage").hidden = covers || !item;
+  $("coverPage").hidden = !covers || !item;
+  $("workspaceStatus").hidden = Boolean(item);
+  $("workspaceStatus").textContent = covers ? "暂无封面" : "暂无视频";
+  document.title = (item?.name || (covers ? "封面" : "视频")) + " · Creator Studio";
+  if (item) {
+    const title = covers ? $("covTitle") : $("vidTitle");
+    title.title = item.rel;
+    title.textContent = item.name;
+    const download = covers ? $("covDownloadLink") : $("vidDownloadLink");
+    download.href = mediaURL(item) + "?download=1";
+    download.download = item.name;
+    view.select(item, sameGroup);
+  } else videoView.deactivate();
+  comments.select(view, group, item);
+  setAssets(covers ? null : item);
+  renderList();
+  if (item) renderStrip(list, item, covers, !sameGroup || refresh);
+  if (!$("projectFilter").value && !sameGroup && !narrow.matches) {
+    $("leftRailList").querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
   }
 }
 
-document.querySelectorAll("[data-route]").forEach((link) => {
-  link.addEventListener("click", (e) => {
-    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-    e.preventDefault();
-    const target = link.dataset.route;
-    if (target === appState.route) return;
-    switchRoute(target, { pushHistory: true });
-  });
-});
+function loadLocation(refresh = false) {
+  const query = new URLSearchParams(location.search);
+  const showCovers = location.pathname.startsWith("/covers") || query.has("c");
+  selectMedia(showCovers, query.get(showCovers ? "c" : "v"), { push: false, refresh });
+}
 
 window.addEventListener("popstate", () => {
-  const url = new URL(window.location.href);
-  const isCov = url.pathname.startsWith("/covers") || url.searchParams.has("c");
-  switchRoute(isCov ? "covers" : "video", {
-    pushHistory: false,
-    targetRel: isCov ? url.searchParams.get("c") : url.searchParams.get("v"),
-  });
+  for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
+  loadLocation();
+});
+document.addEventListener("click", event => {
+  const link = event.target.closest("a[data-route], a[data-rel]");
+  if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  if (link.dataset.route) {
+    const next = link.dataset.route === "covers";
+    if (next !== covers) selectMedia(next);
+  } else if (link.dataset.rel !== selected?.rel) selectMedia(covers, link.dataset.rel);
+  else if (drawer.open) drawer.close();
 });
 
-// Cross-device Share Dialog
-$("shareBtn").addEventListener("click", () => {
-  const ul = $("addressList");
-  ul.textContent = "";
-  const info = appState.info;
-  const suffix = window.location.pathname + window.location.search;
-  const urls = [];
-  if (info) {
-    urls.push({ label: "局域网 Bonjour（推荐，IP 变也能用）", url: `http://${info.local_hostname}:${info.port}${suffix}` });
-    for (const a of info.addresses || []) {
-      const tag = a.kind === "tailscale" ? "Tailscale 外网组网" : `局域网 IP (${a.interface})`;
-      urls.push({ label: tag, url: `http://${a.ip}:${info.port}${suffix}` });
-    }
-  }
-  for (const item of urls) {
-    const li = document.createElement("li");
-    li.className = "address-row";
-    const left = document.createElement("div");
-    const lbl = document.createElement("div");
-    lbl.className = "muted-xs";
-    lbl.textContent = item.label;
-    const code = document.createElement("code");
-    code.textContent = item.url;
-    left.appendChild(lbl);
-    left.appendChild(code);
-
-    const cp = document.createElement("button");
-    cp.type = "button";
-    cp.className = "btn secondary compact";
-    cp.textContent = "复制";
-    cp.addEventListener("click", () => copyText(item.url, "已复制跨设备地址"));
-
-    li.appendChild(left);
-    li.appendChild(cp);
-    ul.appendChild(li);
+$("helpBtn").onclick = () => $("helpDialog").showModal();
+$("shareBtn").onclick = () => {
+  if (!info) return;
+  const addresses = $("addressList");
+  addresses.replaceChildren();
+  const endpoints = [{ ip: info.local_hostname, kind: "bonjour" }, ...info.addresses];
+  for (const address of endpoints) {
+    const host = address.ip.includes(":") ? "[" + address.ip + "]" : address.ip;
+    const origin = "http://" + host + ":" + info.port;
+    const url = origin + routeURL(selected, covers);
+    const row = document.createElement("li");
+    row.className = "address-row";
+    const label = document.createElement("div");
+    label.textContent = { bonjour: "Bonjour", tailscale: "Tailscale" }[address.kind] || "局域网";
+    const text = document.createElement("code");
+    text.textContent = decodeURI(url);
+    const button = document.createElement("button");
+    button.append(icon("copy"));
+    button.title = "复制地址";
+    button.setAttribute("aria-label", "复制 " + label.textContent + " 地址");
+    button.onclick = () => copyText(url, "已复制访问地址");
+    label.append(text);
+    row.append(label, button);
+    addresses.append(row);
   }
   $("shareDialog").showModal();
-});
+};
 
-$("projectFilter").addEventListener("input", renderActiveLeftRail);
-$("refreshBtn").addEventListener("click", () => boot(true));
-
-// Global Keyboard Shortcuts (Mac & iPad external keyboard)
-document.addEventListener("keydown", (e) => {
-  if (["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName)) return;
+document.addEventListener("keydown", event => {
+  if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
   if (document.querySelector("dialog[open]")) return;
-
-  if (e.key === "Escape") {
+  const key = event.key.toLowerCase();
+  if (key === "escape") {
     if (isPinPopoverOpen()) closePinPopover();
-    else if (activeView().draftPin) activeView().setDraftPin(null);
-    else if (appState.route === "video" && videoView.pinMode) videoView.setPinMode(false, { pauseVideo: false });
+    else if (videoView.pinMode) videoView.setPinMode(false);
+    else if (comments.draft?.pin) comments.clearPin();
     return;
   }
-
-  if (e.key === "[") {
-    e.preventDefault();
-    toggleLeftRail();
-    return;
-  }
-  if (e.key === "]") {
-    e.preventDefault();
-    toggleRightRail();
-    return;
-  }
-  if (e.key.toLowerCase() === "r" && !e.metaKey && !e.ctrlKey) {
-    e.preventDefault();
-    boot(true);
-    return;
-  }
-
-  if (appState.route !== "video") return;
-  const inToolbar = $("videoToolbar").contains(document.activeElement);
-  if (e.code === "Space" && !inToolbar) {
-    e.preventDefault();
-    videoView.togglePlay();
-  } else if (e.key === "ArrowLeft" && !inToolbar) {
-    e.preventDefault();
-    videoView.seekDelta(e.shiftKey ? -5 : -1);
-  } else if (e.key === "ArrowRight" && !inToolbar) {
-    e.preventDefault();
-    videoView.seekDelta(e.shiftKey ? 5 : 1);
-  } else if (e.key.toLowerCase() === "c") {
-    e.preventDefault();
-    videoView.setPinMode(!videoView.pinMode, { pauseVideo: true, toast: true });
-  } else if (e.key.toLowerCase() === "m") {
-    e.preventDefault();
-    videoView.lockCurrentTime();
-  }
+  if (event.target.closest("input,textarea,select,[contenteditable]")) return;
+  if (key === "[") return toggleProjects();
+  if (key === "]") return $("rightRailToggle").click();
+  if (key === "r") return $("refreshBtn").click();
+  if (key === "?") return $("helpBtn").click();
+  if (covers || !selected) return;
+  if (key === "c") videoView.setPinMode(!videoView.pinMode);
+  else if (key === "m") comments.lockTime();
+  else if (key === "," || key === ".") videoView.stepFrame(key === "," ? -1 : 1);
+  else if (key === "arrowright" || key === "arrowleft") {
+    videoView.seekDelta((key === "arrowright" ? 1 : -1) * (event.shiftKey ? 5 : 1));
+  } else if (event.code === "Space" && !event.target.closest("button,a")) videoView.togglePlay();
+  else return;
+  event.preventDefault();
 });
 
-async function boot(forceRefresh = false) {
+async function boot(refresh = false) {
+  $("refreshBtn").disabled = true;
   try {
-    const projUrl = forceRefresh ? "/api/projects?refresh=1" : "/api/projects";
-    const [info, data] = await Promise.all([apiJson("/api/info"), apiJson(projUrl)]);
-    appState.info = info;
-    appState.projects = data.projects || [];
-
-    const lanIp = (info.addresses || []).find((a) => a.kind === "lan")?.ip;
-    $("serverBadgeText").textContent = lanIp ? `${lanIp}:${info.port}` : `${info.local_hostname}:${info.port}`;
-    updateCoverCountBadge();
-
-    if (forceRefresh) {
-      renderActiveLeftRail();
-      if (appState.route === "video" && videoView.video) {
-        await videoView.loadNotes();
-      } else if (appState.route === "covers" && coverView.cover) {
-        await coverView.loadNotes();
-      }
-      showToast("已刷新项目与封面列表");
-      return;
-    }
-
-    const url = new URL(window.location.href);
-    const wantCoverRoute = url.pathname.startsWith("/covers") || url.searchParams.has("c");
-    await switchRoute(wantCoverRoute ? "covers" : "video", {
-      pushHistory: false,
-      targetRel: wantCoverRoute ? url.searchParams.get("c") : url.searchParams.get("v"),
-    });
-  } catch (e) {
-    $("serverBadgeText").textContent = "连接失败";
-    showToast(`加载失败: ${e.message}`);
+    const [network, data] = await Promise.all([
+      apiJson("/api/info"), apiJson(refresh ? "/api/projects?refresh=1" : "/api/projects"),
+    ]);
+    info = network;
+    projects = data.projects;
+    loadLocation(refresh);
+    if (refresh) showToast("已刷新项目");
+  } catch (error) {
+    if (!selected) $("workspaceStatus").textContent = "加载失败";
+    showToast("加载失败 · " + error.message);
+    console.error(error);
+  } finally {
+    $("refreshBtn").disabled = false;
   }
 }
 
-boot(false);
+$("refreshBtn").onclick = () => boot(true);
+boot();
