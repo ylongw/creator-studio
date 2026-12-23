@@ -279,93 +279,99 @@ def publish_local(pkg: dict, dest_root: Path) -> dict:
     return {"status": "published", "project": pkg["project"], "version": ver, "dest": str(final_edit)}
 
 
+def _run_sftp_batch(ssh_host: str, lines: list[str], *, timeout: int = 300, check: bool = True) -> sp.CompletedProcess[str]:
+    """Execute an SFTP batch script cleanly on both POSIX and Windows (avoids Win32-OpenSSH ssh.exe hangs)."""
+    with tempfile.NamedTemporaryFile("w", suffix=".sftp", encoding="utf-8", delete=False) as tf:
+        tf.write("\n".join(lines) + "\n")
+        batch_path = Path(tf.name)
+    try:
+        return sp.run(
+            ["sftp", "-o", "BatchMode=yes", "-b", str(batch_path), ssh_host],
+            stdin=sp.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=check,
+        )
+    finally:
+        batch_path.unlink(missing_ok=True)
+
+
 def publish_ssh(pkg: dict, ssh_host: str, remote_review_dir: str) -> dict:
-    """Atomically publish a review package to NAS over SSH + SFTP (works reliably on Windows & macOS)."""
+    """Atomically publish a review package to NAS via pure SFTP batch (mkdir/put/rename, cross-platform Windows & macOS)."""
     proj = pkg["project"]
     ver = pkg["version"]
-    remote_proj = f"{remote_review_dir.rstrip('/')}/{proj}"
+    base = remote_review_dir.rstrip("/")
+    remote_proj = f"{base}/{proj}"
     remote_edit = f"{remote_proj}/edit/{ver}"
     remote_covers = f"{remote_proj}/covers/{ver}"
     stage_name = f".staging-{ver}-{uuid.uuid4().hex[:8]}"
     remote_stage = f"{remote_proj}/{stage_name}"
 
-    # 1. Check existing version marker atomically on remote
-    check_cmd = (
-        f"if [ -d {shlex.quote(remote_edit)} ]; then "
-        f"if [ -f {shlex.quote(remote_edit + '/.review_package.json')} ]; then "
-        f"cat {shlex.quote(remote_edit + '/.review_package.json')}; else echo EXISTS_NO_MARKER; fi; "
-        f"else echo NOT_FOUND; fi"
-    )
-    chk = sp.run(
-        ["ssh", "-n", "-o", "BatchMode=yes", ssh_host, check_cmd],
-        stdin=sp.DEVNULL,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=30,
-        check=True,
-    )
-    out = chk.stdout.strip()
-    if out != "NOT_FOUND":
-        try:
-            existing = json.loads(out)
-            if existing.get("package_sha256") == pkg["package_sha256"]:
-                return {"status": "unchanged", "project": proj, "version": ver, "dest": f"{ssh_host}:{remote_edit}"}
-        except Exception:
-            pass
-        raise FileExistsError(
-            f"Remote version {proj}/{ver} already exists with different content at {ssh_host}:{remote_edit}. "
-            "Bump to a new version (e.g. vN+1) instead of overwriting."
-        )
-
-    # 2. Stage normalized files locally, then stream via SFTP batch to remote staging dir
     with tempfile.TemporaryDirectory(prefix="review-stage-") as td:
-        local_stage = Path(td)
+        tmp_root = Path(td)
+        # 1. Check if version already exists via SFTP ls + optional marker download
+        ls_res = _run_sftp_batch(ssh_host, [f'ls "{remote_edit}"'], timeout=30, check=False)
+        if ls_res.returncode == 0:
+            marker_local = tmp_root / "remote_marker.json"
+            get_res = _run_sftp_batch(
+                ssh_host,
+                [f'get "{remote_edit}/.review_package.json" "{marker_local.as_posix()}"'],
+                timeout=30,
+                check=False,
+            )
+            if get_res.returncode == 0 and marker_local.is_file():
+                try:
+                    existing = json.loads(marker_local.read_text(encoding="utf-8"))
+                    if existing.get("package_sha256") == pkg["package_sha256"]:
+                        return {"status": "unchanged", "project": proj, "version": ver, "dest": f"{ssh_host}:{remote_edit}"}
+                except Exception:
+                    pass
+            raise FileExistsError(
+                f"Remote version {proj}/{ver} already exists with different content at {ssh_host}:{remote_edit}. "
+                "Bump to a new version (e.g. vN+1) instead of overwriting."
+            )
+
+        # 2. Stage normalized files locally (including normalized qc/summary.json & .review_package.json)
+        local_stage = tmp_root / "pkg"
+        local_stage.mkdir()
         _write_staged_tree(local_stage, pkg)
 
-        # Create remote directories
-        dirs_to_make = [f"{remote_stage}/edit/{ver}"]
+        # 3. Single SFTP batch: create staging dirs, upload all files, atomically rename into place
+        sftp_lines: list[str] = [
+            f'-mkdir "{base}"',
+            f'-mkdir "{remote_proj}"',
+            f'-mkdir "{remote_proj}/edit"',
+            f'-mkdir "{remote_proj}/covers"',
+            f'mkdir "{remote_stage}"',
+            f'mkdir "{remote_stage}/edit"',
+            f'mkdir "{remote_stage}/edit/{ver}"',
+        ]
         if any(k.startswith(f"edit/{ver}/qc/") for k in pkg["checksums"]):
-            dirs_to_make.append(f"{remote_stage}/edit/{ver}/qc")
+            sftp_lines.append(f'mkdir "{remote_stage}/edit/{ver}/qc"')
         if pkg["cover_files"]:
-            dirs_to_make.append(f"{remote_stage}/covers/{ver}")
-        mkdir_cmd = "mkdir -p " + " ".join(shlex.quote(d) for d in [f"{remote_proj}/edit", f"{remote_proj}/covers", *dirs_to_make])
-        sp.run(["ssh", "-n", "-o", "BatchMode=yes", ssh_host, mkdir_cmd], stdin=sp.DEVNULL, timeout=30, check=True)
+            sftp_lines.append(f'mkdir "{remote_stage}/covers"')
+            sftp_lines.append(f'mkdir "{remote_stage}/covers/{ver}"')
 
-        # Upload every file via sftp -b
-        sftp_lines: list[str] = []
         for local_fp in sorted(local_stage.rglob("*")):
             if local_fp.is_file():
                 rel = local_fp.relative_to(local_stage).as_posix()
                 sftp_lines.append(f'put "{local_fp.as_posix()}" "{remote_stage}/{rel}"')
-        batch_file = local_stage / "_sftp.batch"
-        batch_file.write_text("\n".join(sftp_lines) + "\n", encoding="utf-8")
 
-        try:
-            sp.run(
-                ["sftp", "-o", "BatchMode=yes", "-b", str(batch_file), ssh_host],
-                stdin=sp.DEVNULL,
-                timeout=300,
-                check=True,
-            )
+        # Atomic commit via SFTP rename (covers first, then edit/<ver>)
+        if pkg["cover_files"]:
+            sftp_lines.append(f'-rename "{remote_stage}/covers/{ver}" "{remote_covers}"')
+        sftp_lines.append(f'rename "{remote_stage}/edit/{ver}" "{remote_edit}"')
+        # Clean empty staging dirs best-effort
+        sftp_lines.extend([
+            f'-rmdir "{remote_stage}/covers"',
+            f'-rmdir "{remote_stage}/edit"',
+            f'-rmdir "{remote_stage}"',
+        ])
 
-            # 3. Verify SHA-256 remotely and atomically move into place (single-line shell cmd for Windows ssh.exe)
-            verify_cmds = [f"cd {shlex.quote(remote_stage)}"]
-            for rel_key, expected in sorted(pkg["checksums"].items()):
-                verify_cmds.append(
-                    f"printf '%s  %s\\n' {shlex.quote(expected)} {shlex.quote(rel_key)} | sha256sum -c - >/dev/null"
-                )
-            if pkg["cover_files"]:
-                verify_cmds.append(
-                    f"( [ -e {shlex.quote(remote_covers)} ] || mv {shlex.quote(remote_stage + '/covers/' + ver)} {shlex.quote(remote_covers)} )"
-                )
-            verify_cmds.append(f"mv {shlex.quote(remote_stage + '/edit/' + ver)} {shlex.quote(remote_edit)}")
-            verify_cmds.append(f"rm -rf {shlex.quote(remote_stage)}")
-            sp.run(["ssh", "-n", "-o", "BatchMode=yes", ssh_host, " && ".join(verify_cmds)], stdin=sp.DEVNULL, timeout=120, check=True)
-        except Exception:
-            sp.run(["ssh", "-n", "-o", "BatchMode=yes", ssh_host, f"rm -rf {shlex.quote(remote_stage)}"], stdin=sp.DEVNULL, timeout=30, check=False)
-            raise
+        _run_sftp_batch(ssh_host, sftp_lines, timeout=300, check=True)
 
     return {"status": "published", "project": proj, "version": ver, "dest": f"{ssh_host}:{remote_edit}"}
 
