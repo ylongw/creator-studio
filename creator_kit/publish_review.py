@@ -280,23 +280,32 @@ def publish_local(pkg: dict, dest_root: Path) -> dict:
 
 
 def _run_sftp_batch(ssh_host: str, lines: list[str], *, timeout: int = 300, check: bool = True) -> sp.CompletedProcess[str]:
-    """Execute an SFTP batch script cleanly on both POSIX and Windows (avoids Win32-OpenSSH ssh.exe hangs)."""
+    """Execute an SFTP batch script cleanly on both POSIX and Windows.
+
+    Redirects stdout/stderr to a regular temp file rather than subprocess.PIPE because
+    Win32-OpenSSH 10.x can deadlock on Python's non-overlapped anonymous pipes.
+    """
     with tempfile.NamedTemporaryFile("w", suffix=".sftp", encoding="utf-8", delete=False) as tf:
         tf.write("\n".join(lines) + "\n")
         batch_path = Path(tf.name)
+    out_path = batch_path.with_suffix(".log")
     try:
-        return sp.run(
-            ["sftp", "-o", "BatchMode=yes", "-b", str(batch_path), ssh_host],
-            stdin=sp.DEVNULL,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-            check=check,
-        )
+        with out_path.open("wb") as out_fh:
+            proc = sp.run(
+                ["sftp", "-o", "BatchMode=yes", "-b", str(batch_path), ssh_host],
+                stdin=sp.DEVNULL,
+                stdout=out_fh,
+                stderr=sp.STDOUT,
+                timeout=timeout,
+                check=False,
+            )
+        output = out_path.read_text(encoding="utf-8", errors="replace") if out_path.is_file() else ""
+        if check and proc.returncode != 0:
+            raise sp.CalledProcessError(proc.returncode, proc.args, output=output)
+        return sp.CompletedProcess(proc.args, proc.returncode, stdout=output, stderr="")
     finally:
         batch_path.unlink(missing_ok=True)
+        out_path.unlink(missing_ok=True)
 
 
 def publish_ssh(pkg: dict, ssh_host: str, remote_review_dir: str) -> dict:
