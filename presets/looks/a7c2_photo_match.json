@@ -1,0 +1,15 @@
+{
+  "name": "a7c2_photo_match",
+  "title": "Sony A7C2 原生静帧微衔接",
+  "description": "面向已由 Sony A7C2 (ILCE-7CM2) 拍摄的高清定妆/实拍图：不二次叠加 3D LUT（防止泛白过度），仅做极轻黑位齐平与有序抖动，使其与 sony_a7c2_nt 实拍视频镜头无缝互切。",
+  "recommended_for": ["sony_a7c2_still", "photo_broll", "hero_still"],
+  "lut3d": null,
+  "pipeline": {
+    "bit_depth": 10,
+    "denoise": null,
+    "gamma": 1.0,
+    "black_lift": 10.0,
+    "cas_strength": 0.0,
+    "dither": "ordered"
+  }
+}

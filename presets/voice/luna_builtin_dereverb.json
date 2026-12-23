@@ -1,0 +1,41 @@
+{
+  "name": "luna_builtin_dereverb",
+  "title": "Luna 内置麦 · WPE 盲去混响 + 近讲无线麦质感",
+  "description": "面向运动相机 / 手机 / 室内隔空内置麦克风录音：先执行纯 NumPy STFT WPE 盲去混响剥离 50-300 ms 房间反射尾音（零电音金属伪影），再自动检测衰减 240-480 Hz 室内箱声共振峰，配合轻降噪、压缩前下向扩展门（agate）、近讲胸腔暖度与咬字清晰度 EQ，还原贴耳干爽人声。",
+  "recommended_for": ["luna_builtin_mic", "indoor_reverb", "arm_length_mic", "action_cam_mic"],
+  "pre_level_rms_dbfs": -21.0,
+  "edge_fade_s": 0.012,
+  "target_lufs": -16.0,
+  "latency_samples_48k": 1200,
+  "wpe": {
+    "enabled": true,
+    "n_fft": 1024,
+    "hop": 256,
+    "delay": 3,
+    "taps": 12,
+    "iterations": 3,
+    "context_s": 1.5,
+    "wet_freq_hz": [0, 140, 270, 1500, 4500, 12000, 24000],
+    "wet_mix": [0.60, 0.69, 0.85, 0.85, 0.74, 0.70, 0.65]
+  },
+  "auto_room_notch": {
+    "enabled": true,
+    "search_min_hz": 240.0,
+    "search_max_hz": 480.0,
+    "default_hz": 420.0,
+    "q": 1.4,
+    "cut_db": -3.2
+  },
+  "ffmpeg_chain": [
+    "highpass=f=82:p=2",
+    "@auto_room_notch",
+    "afftdn=nr=7:nf=-44:gs=5",
+    "agate=mode=downward:threshold=0.022:ratio=1.8:range=0.33:attack=6:release=85:knee=3",
+    "equalizer=f=155:t=q:w=1.10:g=1.3",
+    "equalizer=f=3350:t=q:w=1.12:g=1.9",
+    "highshelf=f=8200:t=q:w=0.78:g=-2.6",
+    "deesser=i=0.17:m=0.34:f=0.5",
+    "equalizer=f=9500:t=q:w=0.9:g=0.8",
+    "acompressor=threshold=0.14:ratio=1.9:attack=12:release=125:knee=2.5"
+  ]
+}

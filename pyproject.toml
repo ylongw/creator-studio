@@ -18,6 +18,9 @@ dependencies = [
 asr = [
     "faster-whisper>=1.1.0",
 ]
+audio = [
+    "numpy>=1.26.0",
+]
 slog3 = [
     "opencolorio>=2.4.0",
     "numpy>=1.26.0",

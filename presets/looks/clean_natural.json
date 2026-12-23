@@ -1,0 +1,14 @@
+{
+  "name": "clean_natural",
+  "title": "通透自然（D3V V3 同款 10-bit 轻提亮 + CAS）",
+  "description": "面向原生 4K / 暖光桌面 / 无需强风格化的开箱实拍：10-bit 中灰柔和提亮 + CAS 0.22 自适应锐化 + 有序抖动，保留原始真实色温与高宽容度。",
+  "recommended_for": ["4k_clean", "warm_desk", "unboxing", "daylight"],
+  "lut3d": null,
+  "pipeline": {
+    "bit_depth": 10,
+    "denoise": null,
+    "gamma": 0.95,
+    "cas_strength": 0.22,
+    "dither": "ordered"
+  }
+}

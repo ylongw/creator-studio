@@ -1,0 +1,20 @@
+{
+  "name": "wireless_mic_clean",
+  "title": "无线麦 / 近讲麦 · 轻量原声保真（D3V V3 同款）",
+  "description": "面向外接无线麦（如 DJI Mic / 领夹麦）或本身干爽近讲录音：不做激进去混响，仅低切桌震低频与柔和压缩，最大程度保留人声原生动态与厚度。",
+  "recommended_for": ["wireless_mic", "lavalier", "close_mic", "dry_room"],
+  "pre_level_rms_dbfs": -21.0,
+  "edge_fade_s": 0.012,
+  "target_lufs": -16.0,
+  "latency_samples_48k": 0,
+  "wpe": {
+    "enabled": false
+  },
+  "auto_room_notch": {
+    "enabled": false
+  },
+  "ffmpeg_chain": [
+    "highpass=f=68:p=2",
+    "acompressor=threshold=0.145:ratio=2.0:attack=12:release=135:makeup=1.0:knee=2.2"
+  ]
+}

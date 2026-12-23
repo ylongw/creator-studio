@@ -1,0 +1,15 @@
+{
+  "name": "sony_a7c2_nt",
+  "title": "Sony A7C2 NT 柔和泛白（通用 Rec.709）",
+  "description": "面向 Luna / 运动相机 / 室内桌面实拍的通用柔和滤镜：10-bit 轻降噪 + 16-bit 33³ Sony NT 柔和泛白 3D LUT（暗部黑位柔抬 0.052、高光柔缓滚降、克制饱和度 0.90、奶油中性暖白）+ CAS 0.25 光学微锐化 + 有序抖动防断层。",
+  "recommended_for": ["luna", "action_cam", "indoor_desk", "skin_soft", "3d_print"],
+  "lut3d": "luts/sony_a7c2_nt_soft.cube",
+  "pipeline": {
+    "bit_depth": 10,
+    "denoise": "hqdn3d=luma_spatial=1.2:chroma_spatial=1.6:luma_tmp=2.2:chroma_tmp=2.8",
+    "gamma": 0.95,
+    "lut_interp": "tetrahedral",
+    "cas_strength": 0.25,
+    "dither": "ordered"
+  }
+}
