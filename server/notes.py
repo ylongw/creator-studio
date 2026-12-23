@@ -64,24 +64,57 @@ def sanitize_pin(raw_pin, media_w: int, media_h: int) -> dict | None:
     }
 
 
+class CorruptNotesError(RuntimeError):
+    """Raised when an existing review_notes.json cannot be parsed, preventing silent data overwrite."""
+
+
+class NoteConflictError(RuntimeError):
+    """Raised when a PATCH expected_revision does not match the stored note revision."""
+
+    def __init__(self, message: str, *, note: dict | None = None, notes: list[dict] | None = None):
+        super().__init__(message)
+        self.note = note
+        self.notes = notes or []
+
+
 class NoteStore:
-    """Multi-file safe `review_notes.json` manager (v2 schema, 100% backward compatible with v1)."""
+    """Thread-safe multi-file `review_notes.json` manager (v2 schema, backward compatible with v1).
 
-    def __init__(self, *, on_change: Callable[[], None] | None = None):
-        self._lock = threading.Lock()
+    Supports both legacy inline storage (next to media file) and external ``notes_root``
+    (allowing the media tree to be mounted read-only on NAS Docker deployments).
+    """
+
+    def __init__(
+        self,
+        *,
+        on_change: Callable[[], None] | None = None,
+        projects_root: Path | None = None,
+        notes_root: Path | None = None,
+    ):
+        self._lock = threading.RLock()
         self.on_change = on_change
+        self.projects_root = projects_root.resolve() if projects_root else None
+        self.notes_root = notes_root.resolve() if notes_root else None
+        if self.notes_root is not None:
+            self.notes_root.mkdir(parents=True, exist_ok=True)
 
-    @staticmethod
-    def _notes_file(fp: Path) -> Path:
+    def _notes_file(self, fp: Path) -> Path:
+        if self.notes_root is not None and self.projects_root is not None:
+            resolved = fp.resolve()
+            if resolved.is_relative_to(self.projects_root):
+                rel_dir = resolved.parent.relative_to(self.projects_root)
+                return self.notes_root / rel_dir / "review_notes.json"
         return fp.parent / "review_notes.json"
 
     @staticmethod
-    def _read_store(nf: Path) -> dict[str, list[dict]]:
+    def _read_store(nf: Path, *, strict: bool = False) -> dict[str, list[dict]]:
         if not nf.is_file():
             return {}
         try:
             data = json.loads(nf.read_text(encoding="utf-8"))
-        except Exception:
+        except Exception as exc:
+            if strict:
+                raise CorruptNotesError(f"Corrupted notes file: {nf.name}: {exc}") from exc
             return {}
         if isinstance(data, list):
             return {"*": data}
@@ -91,18 +124,20 @@ class NoteStore:
             if isinstance(data.get("notes"), list):
                 key = str(data.get("video") or "*")
                 return {key: list(data["notes"])}
+        if strict:
+            raise CorruptNotesError(f"Unexpected notes schema in {nf.name}")
         return {}
 
-    def load(self, fp: Path) -> list[dict]:
+    def _load_locked(self, fp: Path, *, strict: bool = False) -> list[dict]:
         nf = self._notes_file(fp)
-        store = self._read_store(nf)
+        store = self._read_store(nf, strict=strict)
         if fp.name in store:
-            return list(store[fp.name])
+            return [dict(n) for n in store[fp.name]]
         if "*" in store and fp.suffix.lower() in VIDEO_EXTS:
-            return list(store["*"])
+            return [dict(n) for n in store["*"]]
         return []
 
-    def save(self, fp: Path, notes: list[dict]) -> list[dict]:
+    def _save_locked(self, fp: Path, notes: list[dict]) -> list[dict]:
         is_video = fp.suffix.lower() in VIDEO_EXTS
         ordered = (
             sorted(notes, key=lambda n: (float(n.get("time_s") or 0.0), str(n.get("created_at") or "")))
@@ -110,23 +145,32 @@ class NoteStore:
             else list(notes)
         )
         nf = self._notes_file(fp)
+        nf.parent.mkdir(parents=True, exist_ok=True)
+        store = self._read_store(nf, strict=True)
+        if "*" in store and is_video:
+            store.pop("*", None)
+        store[fp.name] = ordered
+        clean_files = {k: v for k, v in store.items() if v}
+        payload: dict = {
+            "schema_version": 2,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "files": clean_files,
+        }
+        if len(clean_files) == 1 and fp.name in clean_files and is_video:
+            payload["video"] = fp.name
+            payload["notes"] = ordered
+        tmp = nf.parent / f".{nf.name}.{uuid.uuid4().hex[:8]}.tmp"
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        tmp.replace(nf)
+        return ordered
+
+    def load(self, fp: Path) -> list[dict]:
         with self._lock:
-            store = self._read_store(nf)
-            if "*" in store and is_video:
-                store.pop("*", None)
-            store[fp.name] = ordered
-            clean_files = {k: v for k, v in store.items() if v}
-            payload: dict = {
-                "schema_version": 2,
-                "updated_at": datetime.now(timezone.utc).isoformat(),
-                "files": clean_files,
-            }
-            if len(clean_files) == 1 and fp.name in clean_files and is_video:
-                payload["video"] = fp.name
-                payload["notes"] = ordered
-            tmp = nf.with_suffix(".json.tmp")
-            tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            tmp.replace(nf)
+            return self._load_locked(fp, strict=False)
+
+    def save(self, fp: Path, notes: list[dict]) -> list[dict]:
+        with self._lock:
+            ordered = self._save_locked(fp, notes)
         if self.on_change:
             self.on_change()
         return ordered
@@ -146,6 +190,7 @@ class NoteStore:
         pin = sanitize_pin(raw_pin, mw, mh)
         note: dict = {
             "id": uuid.uuid4().hex[:10],
+            "revision": 1,
             "kind": "image" if is_image else "video",
             "text": text.strip()[:1500],
             "device": device.strip()[:40],
@@ -159,9 +204,12 @@ class NoteStore:
         if pin is not None:
             note["pin"] = pin
 
-        notes = self.load(fp)
-        notes.append(note)
-        saved = self.save(fp, notes)
+        with self._lock:
+            notes = self._load_locked(fp, strict=True)
+            notes.append(note)
+            saved = self._save_locked(fp, notes)
+        if self.on_change:
+            self.on_change()
         return note, saved
 
     def update(
@@ -174,25 +222,41 @@ class NoteStore:
         pin_present: bool = False,
         raw_pin=None,
         media_dims: tuple[int, int] = (0, 0),
+        expected_revision: int | None = None,
     ) -> tuple[dict | None, list[dict]]:
-        notes = self.load(fp)
-        target = next((n for n in notes if n.get("id") == note_id), None)
-        if not target:
-            return None, notes
-        if text is not None:
-            target["text"] = text.strip()[:1500]
-        if resolved is not None:
-            target["resolved"] = bool(resolved)
-        if pin_present:
-            if raw_pin is None:
-                target.pop("pin", None)
-            else:
-                pin = sanitize_pin(raw_pin, media_dims[0], media_dims[1])
-                if pin is not None:
-                    target["pin"] = pin
-        saved = self.save(fp, notes)
+        with self._lock:
+            notes = self._load_locked(fp, strict=True)
+            target = next((n for n in notes if n.get("id") == note_id), None)
+            if not target:
+                return None, notes
+            cur_rev = int(target.get("revision") or 1)
+            if expected_revision is not None and cur_rev != int(expected_revision):
+                raise NoteConflictError(
+                    f"Revision mismatch for note {note_id}: expected {expected_revision}, actual {cur_rev}",
+                    note=dict(target),
+                    notes=notes,
+                )
+            if text is not None:
+                target["text"] = text.strip()[:1500]
+            if resolved is not None:
+                target["resolved"] = bool(resolved)
+            if pin_present:
+                if raw_pin is None:
+                    target.pop("pin", None)
+                else:
+                    pin = sanitize_pin(raw_pin, media_dims[0], media_dims[1])
+                    if pin is not None:
+                        target["pin"] = pin
+            target["revision"] = cur_rev + 1
+            saved = self._save_locked(fp, notes)
+        if self.on_change:
+            self.on_change()
         return target, saved
 
     def delete(self, fp: Path, note_id: str) -> list[dict]:
-        notes = [n for n in self.load(fp) if n.get("id") != note_id]
-        return self.save(fp, notes)
+        with self._lock:
+            notes = [n for n in self._load_locked(fp, strict=True) if n.get("id") != note_id]
+            saved = self._save_locked(fp, notes)
+        if self.on_change:
+            self.on_change()
+        return saved

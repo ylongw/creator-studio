@@ -74,7 +74,17 @@ export class VideoStudioView {
       $("showAllPinsBtn").setAttribute("aria-pressed", this.pinCanvas.showAllPins);
       this.pinCanvas.syncTimeVisibility(this.time);
     };
+    this.proxyEnabled = true;
     $("proxyToggleBtn").onclick = () => this.toggleProxy();
+  }
+
+  setProxyEnabled(enabled) {
+    this.proxyEnabled = Boolean(enabled);
+    if (!this.proxyEnabled) {
+      this.cancelProxy();
+      this.useProxy = false;
+    }
+    this.updateQuality();
   }
 
   get time() {
@@ -197,8 +207,10 @@ export class VideoStudioView {
   }
 
   updateQuality() {
-    $("proxyToggleBtn").setAttribute("aria-pressed", Boolean(this.useProxy));
-    $("proxyToggleBtn").disabled = Boolean(this.proxyRequest);
+    const btn = $("proxyToggleBtn");
+    btn.hidden = !this.proxyEnabled;
+    btn.setAttribute("aria-pressed", Boolean(this.useProxy));
+    btn.disabled = !this.proxyEnabled || Boolean(this.proxyRequest);
     $("qualityLabel").textContent = this.proxyRequest ? "转码中…" : this.useProxy ? "1080p" : "原画";
   }
 
@@ -210,6 +222,7 @@ export class VideoStudioView {
   }
 
   toggleProxy() {
+    if (!this.proxyEnabled) return;
     if (this.useProxy) {
       this.useProxy = false;
       this.loadSource();

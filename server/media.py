@@ -205,24 +205,46 @@ def format_aspect_ratio(w: int, h: int) -> str:
     return f"{ratio:.2f}:1"
 
 
-class MediaProbeCache:
-    """Thread-safe RAM + persistent disk metadata cache with non-blocking background ffprobe enrichment."""
+def _extract_basename(raw_path: str) -> str:
+    """Extract filename robustly across both POSIX ('/') and Windows ('\\') path strings."""
+    text = str(raw_path or "").strip()
+    if not text:
+        return ""
+    return text.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
 
-    def __init__(self, cache_file: Path, *, on_enrich: Callable[[], None] | None = None):
+
+class MediaProbeCache:
+    """Thread-safe RAM + persistent disk metadata cache with optional background ffprobe enrichment."""
+
+    MAX_QC_BYTES = 2 * 1024 * 1024
+    MAX_CACHE_BYTES = 32 * 1024 * 1024
+
+    def __init__(
+        self,
+        cache_file: Path,
+        *,
+        on_enrich: Callable[[], None] | None = None,
+        ffprobe_enabled: bool = True,
+    ):
         self.cache_file = cache_file
         self.on_enrich = on_enrich
+        self.ffprobe_enabled = bool(ffprobe_enabled)
         self._lock = threading.Lock()
         self._data: dict[str, dict] = {}
         self._pending: set[str] = set()
         self._dirty = False
         self._save_timer: threading.Timer | None = None
-        self._pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="ffprobe")
+        self._pool: ThreadPoolExecutor | None = (
+            ThreadPoolExecutor(max_workers=4, thread_name_prefix="ffprobe") if self.ffprobe_enabled else None
+        )
         self._load_from_disk()
 
     def _load_from_disk(self):
         if not self.cache_file.is_file():
             return
         try:
+            if self.cache_file.stat().st_size > self.MAX_CACHE_BYTES:
+                return
             raw = json.loads(self.cache_file.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
                 self._data = raw
@@ -267,23 +289,37 @@ class MediaProbeCache:
         return (w, h)
 
     def probe_video_fast(self, vp: Path) -> dict:
-        """Return video metadata immediately (<0.2ms), enriching fps via background ffprobe if needed."""
+        """Return video metadata immediately (<0.2ms), enriching fps via background ffprobe if enabled."""
         st = vp.stat()
+        qc_sum = vp.parent / "qc" / "summary.json"
+        qc_sig: tuple[int, int] | None = None
+        if qc_sum.is_file():
+            try:
+                qst = qc_sum.stat()
+                if qst.st_size <= self.MAX_QC_BYTES:
+                    qc_sig = (qst.st_size, qst.st_mtime_ns)
+            except OSError:
+                qc_sig = None
+
         key = f"vid:{vp.as_posix()}"
         with self._lock:
             entry = self._data.get(key)
-            if entry and entry.get("size") == st.st_size and entry.get("mtime_ns") == st.st_mtime_ns:
+            if (
+                entry
+                and entry.get("size") == st.st_size
+                and entry.get("mtime_ns") == st.st_mtime_ns
+                and entry.get("qc_sig") == (list(qc_sig) if qc_sig else None)
+            ):
                 meta = dict(entry["meta"])
-                if not meta.get("enriched"):
+                if not meta.get("enriched") and self.ffprobe_enabled:
                     self._enqueue_ffprobe(vp, key, st.st_size, st.st_mtime_ns)
                 return meta
 
-        # 1. Prefer sibling qc/summary.json when filename matches
-        qc_sum = vp.parent / "qc" / "summary.json"
-        if qc_sum.is_file():
+        # 1. Prefer sibling qc/summary.json when filename matches (handles both Windows \ and POSIX / paths)
+        if qc_sig is not None:
             try:
                 d = json.loads(qc_sum.read_text(encoding="utf-8"))
-                if Path(d.get("video", "")).name == vp.name:
+                if _extract_basename(d.get("video", "")) == vp.name:
                     res = str(d.get("resolution", "1920x1080")).split("x")
                     info = {
                         "duration_s": float(d.get("duration_s", 0)),
@@ -297,7 +333,12 @@ class MediaProbeCache:
                         "enriched": True,
                     }
                     with self._lock:
-                        self._data[key] = {"size": st.st_size, "mtime_ns": st.st_mtime_ns, "meta": info}
+                        self._data[key] = {
+                            "size": st.st_size,
+                            "mtime_ns": st.st_mtime_ns,
+                            "qc_sig": list(qc_sig),
+                            "meta": info,
+                        }
                     self._schedule_save()
                     return dict(info)
             except Exception:
@@ -315,13 +356,23 @@ class MediaProbeCache:
             "decode_ok": None,
             "enriched": False,
         }
+        if not self.ffprobe_enabled:
+            info["enriched"] = True
         with self._lock:
-            self._data[key] = {"size": st.st_size, "mtime_ns": st.st_mtime_ns, "meta": info}
+            self._data[key] = {
+                "size": st.st_size,
+                "mtime_ns": st.st_mtime_ns,
+                "qc_sig": list(qc_sig) if qc_sig else None,
+                "meta": info,
+            }
         self._schedule_save()
-        self._enqueue_ffprobe(vp, key, st.st_size, st.st_mtime_ns)
+        if self.ffprobe_enabled:
+            self._enqueue_ffprobe(vp, key, st.st_size, st.st_mtime_ns)
         return dict(info)
 
     def _enqueue_ffprobe(self, vp: Path, key: str, size: int, mtime_ns: int):
+        if not self.ffprobe_enabled or self._pool is None:
+            return
         if key in self._pending:
             return
         self._pending.add(key)
@@ -393,4 +444,5 @@ class MediaProbeCache:
 
     def shutdown(self):
         self._flush_to_disk()
-        self._pool.shutdown(wait=False, cancel_futures=True)
+        if self._pool is not None:
+            self._pool.shutdown(wait=False, cancel_futures=True)

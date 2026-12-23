@@ -34,7 +34,8 @@ creator-studio/
 ├── presets/                          # 数据驱动预设注册表（looks/*.json + luts/*.cube，voice/*.json）
 ├── preprocess/                       # A7C II 专属 Gyroflow 增稳与 S-Log3 ACES2 还原
 ├── review_server.py                  # 审片工作台入口（兼容原 video-review-tool 命令）
-├── server/ & static/                 # 审片台后端与前端（v3 Cinema Studio）
+├── server/ & static/                 # 审片台后端与前端（v3 Cinema Studio，支持 NAS 只读无转码模式）
+├── deploy/nas-review/                # NAS 轻量只读审片台 Docker 镜像与 Compose 模板
 ├── scripts/                          # macOS LaunchAgent 与 Windows Scheduled Task 安装脚本
 ├── .agents/skills/                   # Remotion 跨平台技能包
 ├── local.config.example.json         # 本机路径与服务脱敏模板（复制为 local.config.json）
@@ -97,6 +98,9 @@ python3 -m creator_kit.asr /path/to/clip.mp4
 
 # 3) 自动化视频质检（响度 / 真峰值 / 黑场 / 静音 / 截图拼板）
 python3 -m creator_kit.qc /path/to/rendered.mp4
+
+# 3b) 白名单原子推送审阅包至 NAS 01_Review（跨 Windows/macOS，自动标准化 QC 路径与防覆盖）
+python3 -m creator_kit.publish_review --project 2026-12-23_Demo --version v1 --ssh-host nas --remote-dir /path/to/Creator/01_Review
 
 # 4) 定版交付：备份 NAS + 上传成片与 4:3/3:4 双封面至 Immich Creator_Out 相册
 python3 -m creator_kit.publish_immich final_4k.mp4 cover_4x3.jpg cover_3x4.jpg \

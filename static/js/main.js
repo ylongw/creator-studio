@@ -149,22 +149,31 @@ $("shareBtn").onclick = () => {
   if (!info) return;
   const addresses = $("addressList");
   addresses.replaceChildren();
+  const rows = [];
+  if (location.origin && location.origin !== "null") {
+    rows.push({ label: location.protocol === "https:" ? "当前域名" : "当前地址", url: location.origin + routeURL(selected, covers) });
+  }
   const endpoints = [{ ip: info.local_hostname, kind: "bonjour" }, ...info.addresses];
   for (const address of endpoints) {
     const host = address.ip.includes(":") ? "[" + address.ip + "]" : address.ip;
     const origin = "http://" + host + ":" + info.port;
     const url = origin + routeURL(selected, covers);
+    if (!rows.some(item => item.url === url)) {
+      rows.push({ label: { bonjour: "Bonjour", tailscale: "Tailscale" }[address.kind] || "局域网", url });
+    }
+  }
+  for (const item of rows) {
     const row = document.createElement("li");
     row.className = "address-row";
     const label = document.createElement("div");
-    label.textContent = { bonjour: "Bonjour", tailscale: "Tailscale" }[address.kind] || "局域网";
+    label.textContent = item.label;
     const text = document.createElement("code");
-    text.textContent = decodeURI(url);
+    text.textContent = decodeURI(item.url);
     const button = document.createElement("button");
     button.append(icon("copy"));
     button.title = "复制地址";
-    button.setAttribute("aria-label", "复制 " + label.textContent + " 地址");
-    button.onclick = () => copyText(url, "已复制访问地址");
+    button.setAttribute("aria-label", "复制 " + item.label + " 地址");
+    button.onclick = () => copyText(item.url, "已复制访问地址");
     label.append(text);
     row.append(label, button);
     addresses.append(row);
@@ -205,6 +214,7 @@ async function boot(refresh = false) {
       apiJson("/api/info"), apiJson(refresh ? "/api/projects?refresh=1" : "/api/projects"),
     ]);
     info = network;
+    videoView.setProxyEnabled(network.proxy_enabled !== false);
     projects = data.projects;
     loadLocation(refresh);
     if (refresh) showToast("已刷新项目");

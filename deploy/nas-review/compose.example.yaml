@@ -1,0 +1,31 @@
+services:
+  creator-review:
+    build:
+      context: ../..
+      dockerfile: deploy/nas-review/Dockerfile
+    image: creator-review:stable
+    container_name: creator-review
+    restart: unless-stopped
+    user: "1000:1000"
+    cpus: 1.0
+    mem_limit: 256m
+    memswap_limit: 256m
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    ports:
+      - "127.0.0.1:8765:8765"
+    environment:
+      REVIEW_HOST: "0.0.0.0"
+      REVIEW_PORT: "8765"
+      REVIEW_PROJECTS_ROOT: "/review"
+      REVIEW_CACHE_DIR: "/state/cache"
+      REVIEW_NOTES_ROOT: "/state/notes"
+      REVIEW_PROXY_ENABLED: "false"
+      REVIEW_FFPROBE_ENABLED: "false"
+      REVIEW_SCAN_TTL_S: "30"
+      # Set REVIEW_AUTH_TOKEN in local .env if exposing beyond trusted LAN/Tailscale
+      REVIEW_AUTH_TOKEN: "${REVIEW_AUTH_TOKEN:-}"
+    volumes:
+      - /path/to/Creator/01_Review:/review:ro
+      - /path/to/Creator/.review-state:/state:rw

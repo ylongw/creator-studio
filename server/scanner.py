@@ -16,6 +16,7 @@ BLOCKED_DIR_NAMES = {
     "footage",
     "footage_unused",
     "render_tmp",
+    ".work",
     "node_modules",
     ".git",
     "__pycache__",
@@ -66,6 +67,7 @@ class ProjectScanner:
         self.ttl_s = max(0.0, float(ttl_s))
 
         self._lock = threading.Lock()
+        self._scan_lock = threading.Lock()
         self._cached_at = 0.0
         self._snapshot: list[dict] | None = None
         self._etag = ""
@@ -84,14 +86,19 @@ class ProjectScanner:
             if not force and self._snapshot is not None and (now - self._cached_at) < self.ttl_s:
                 return self._snapshot, self._etag
 
-        projects = self._scan_all()
-        digest = hashlib.sha1(json.dumps(projects, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
-        etag = f'W/"{digest}"'
-        with self._lock:
-            self._snapshot = projects
-            self._etag = etag
-            self._cached_at = time.monotonic()
-        return projects, etag
+        with self._scan_lock:
+            now = time.monotonic()
+            with self._lock:
+                if not force and self._snapshot is not None and (now - self._cached_at) < self.ttl_s:
+                    return self._snapshot, self._etag
+            projects = self._scan_all()
+            digest = hashlib.sha1(json.dumps(projects, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
+            etag = f'W/"{digest}"'
+            with self._lock:
+                self._snapshot = projects
+                self._etag = etag
+                self._cached_at = time.monotonic()
+            return projects, etag
 
     def _scan_project_dir(self, proj_id: str, proj_dir: Path) -> dict | None:
         video_candidates: list[tuple[str, str, Path]] = []
@@ -226,8 +233,13 @@ class ProjectScanner:
                 if dp.is_file():
                     docs[dname] = dp.relative_to(self.projects_root).as_posix()
 
-            p_file = self.proxies.path_for(vp)
-            proxy_ready = p_file.is_file() and p_file.stat().st_size > 1024
+            if self.proxies.enabled:
+                p_file = self.proxies.path_for(vp)
+                proxy_ready = p_file.is_file() and p_file.stat().st_size > 1024
+                proxy_size = round(p_file.stat().st_size / (1024 * 1024), 2) if proxy_ready else None
+            else:
+                proxy_ready = False
+                proxy_size = None
             vid_notes = self.notes.load(vp)
 
             videos.append(
@@ -251,7 +263,7 @@ class ProjectScanner:
                     "qc_images": qc_images,
                     "docs": docs,
                     "proxy_ready": proxy_ready,
-                    "proxy_size_mib": round(p_file.stat().st_size / (1024 * 1024), 2) if proxy_ready else None,
+                    "proxy_size_mib": proxy_size,
                     "notes_count": len(vid_notes),
                 }
             )

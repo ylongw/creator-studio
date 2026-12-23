@@ -38,14 +38,24 @@ def _has_nvenc() -> bool:
 
 
 class ProxyManager:
-    def __init__(self, cache_dir: Path, *, max_height: int = 1080, video_bitrate: str = "5M"):
+    def __init__(
+        self,
+        cache_dir: Path,
+        *,
+        max_height: int = 1080,
+        video_bitrate: str = "5M",
+        enabled: bool = True,
+    ):
+        self.enabled = bool(enabled)
         self.cache_dir = cache_dir.resolve()
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.max_height = int(max_height)
         self.video_bitrate = str(video_bitrate)
         self._lock = threading.Lock()
         self._jobs: dict[str, dict] = {}
-        self._pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="proxy")
+        self._pool: ThreadPoolExecutor | None = (
+            ThreadPoolExecutor(max_workers=2, thread_name_prefix="proxy") if self.enabled else None
+        )
 
     def key_for(self, vp: Path) -> str:
         st = vp.stat()
@@ -56,13 +66,15 @@ class ProxyManager:
         return self.cache_dir / f"{self.key_for(vp)}_{vp.stem}_1080p.mp4"
 
     def status_for(self, vp: Path) -> dict:
+        if not self.enabled:
+            return {"status": "disabled", "enabled": False, "error": "Server-side proxy transcoding is disabled"}
         dst = self.path_for(vp)
         pkey = self.key_for(vp)
         if dst.is_file() and dst.stat().st_size > 1024:
-            return {"status": "ready", "key": pkey, "size_mib": round(dst.stat().st_size / (1024 * 1024), 2)}
+            return {"status": "ready", "enabled": True, "key": pkey, "size_mib": round(dst.stat().st_size / (1024 * 1024), 2)}
         with self._lock:
             job = self._jobs.get(pkey)
-        return dict(job) if job else {"status": "none", "key": pkey}
+        return dict(job) if job else {"status": "none", "enabled": True, "key": pkey}
 
     def _build_commands(self, vp: Path, tmp: Path) -> list[list[str]]:
         vf = f"scale=-2:'min({self.max_height},ih)':flags=lanczos"
@@ -111,10 +123,12 @@ class ProxyManager:
         return cmds
 
     def ensure(self, vp: Path) -> dict:
+        if not self.enabled or self._pool is None:
+            return {"status": "disabled", "enabled": False, "error": "Server-side proxy transcoding is disabled"}
         dst = self.path_for(vp)
         pkey = self.key_for(vp)
         if dst.is_file() and dst.stat().st_size > 1024:
-            return {"status": "ready", "key": pkey, "size_mib": round(dst.stat().st_size / (1024 * 1024), 2)}
+            return {"status": "ready", "enabled": True, "key": pkey, "size_mib": round(dst.stat().st_size / (1024 * 1024), 2)}
 
         with self._lock:
             job = self._jobs.get(pkey)
@@ -159,4 +173,5 @@ class ProxyManager:
         return {"status": "queued", "key": pkey}
 
     def shutdown(self):
-        self._pool.shutdown(wait=False, cancel_futures=True)
+        if self._pool is not None:
+            self._pool.shutdown(wait=False, cancel_futures=True)

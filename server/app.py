@@ -12,7 +12,7 @@ from . import __version__
 from .config import ServerConfig, get_local_addresses
 from .http_utils import read_json_body, safe_resolve_project_path, send_json, serve_file_range
 from .media import DOC_EXTS, IMAGE_EXTS, MEDIA_EXTS, VIDEO_EXTS, MediaProbeCache
-from .notes import NoteStore
+from .notes import CorruptNotesError, NoteConflictError, NoteStore
 from .proxy import ProxyManager
 from .scanner import ProjectScanner
 
@@ -25,6 +25,7 @@ class ReviewApp:
         self.projects_root = config.projects_root.resolve()
         self.proxy_cache_dir = config.proxy_cache_dir.resolve()
         self.proxy_cache_dir.mkdir(parents=True, exist_ok=True)
+        self.notes_root = config.notes_root.resolve() if config.notes_root else None
         self.static_dir = config.static_dir.resolve()
         self.auth_token = config.auth_token
         self.start_time = time.time()
@@ -33,13 +34,19 @@ class ReviewApp:
             self.proxy_cache_dir,
             max_height=config.proxy_max_height,
             video_bitrate=config.proxy_video_bitrate,
+            enabled=config.proxy_enabled,
         )
         self.scanner: ProjectScanner | None = None
         self.probes = MediaProbeCache(
             self.proxy_cache_dir / "media_meta_cache.json",
             on_enrich=self._invalidate_scanner,
+            ffprobe_enabled=config.ffprobe_enabled,
         )
-        self.notes = NoteStore(on_change=self._invalidate_scanner)
+        self.notes = NoteStore(
+            on_change=self._invalidate_scanner,
+            projects_root=self.projects_root,
+            notes_root=self.notes_root,
+        )
         self.scanner = ProjectScanner(
             self.projects_root,
             probes=self.probes,
@@ -110,7 +117,14 @@ class ReviewHandler(BaseHTTPRequestHandler):
         if path == "/api/health":
             send_json(
                 self,
-                {"ok": True, "service": "creator-studio", "version": __version__},
+                {
+                    "ok": True,
+                    "service": "creator-studio",
+                    "version": __version__,
+                    "proxy_enabled": self.app.config.proxy_enabled,
+                    "ffprobe_enabled": self.app.config.ffprobe_enabled,
+                    "notes_mode": "external" if self.app.notes_root else "inline",
+                },
                 head_only=head_only,
             )
             return
@@ -157,6 +171,9 @@ class ReviewHandler(BaseHTTPRequestHandler):
                     "version": __version__,
                     "port": int(self.server.server_port),
                     "projects_root": str(self.app.projects_root),
+                    "proxy_enabled": self.app.config.proxy_enabled,
+                    "ffprobe_enabled": self.app.config.ffprobe_enabled,
+                    "notes_mode": "external" if self.app.notes_root else "inline",
                     "uptime_s": round(time.time() - self.app.start_time, 1),
                     "local_hostname": net["local_hostname"],
                     "addresses": net["addresses"],
@@ -183,6 +200,9 @@ class ReviewHandler(BaseHTTPRequestHandler):
             fp = self.app.resolve_path(rel)
             if not fp or not fp.is_file() or fp.suffix.lower() not in DOC_EXTS:
                 send_json(self, {"error": "Document not found"}, status=HTTPStatus.NOT_FOUND, head_only=head_only)
+                return
+            if fp.stat().st_size > self.app.config.max_doc_bytes:
+                send_json(self, {"error": "Document too large"}, status=HTTPStatus.REQUEST_ENTITY_TOO_LARGE, head_only=head_only)
                 return
             send_json(
                 self,
@@ -226,6 +246,14 @@ class ReviewHandler(BaseHTTPRequestHandler):
             want_proxy = (qs.get("proxy") or ["0"])[0] == "1"
             download = (qs.get("download") or ["0"])[0] == "1"
             if want_proxy and fp.suffix.lower() in VIDEO_EXTS:
+                if not self.app.proxies.enabled:
+                    send_json(
+                        self,
+                        {"error": "Server-side proxy transcoding is disabled"},
+                        status=HTTPStatus.FORBIDDEN,
+                        head_only=head_only,
+                    )
+                    return
                 p_fp = self.app.proxies.path_for(fp)
                 if p_fp.is_file() and p_fp.stat().st_size > 1024:
                     serve_file_range(self, p_fp, head_only=head_only, download=download)
@@ -268,18 +296,29 @@ class ReviewHandler(BaseHTTPRequestHandler):
             except (TypeError, ValueError):
                 time_s = 0.0
 
-            note, saved = self.app.notes.create(
-                fp,
-                text=text,
-                device=device,
-                time_s=time_s,
-                raw_pin=body.get("pin"),
-                media_dims=self.app.probes.probe_dimensions(fp),
-            )
+            try:
+                note, saved = self.app.notes.create(
+                    fp,
+                    text=text,
+                    device=device,
+                    time_s=time_s,
+                    raw_pin=body.get("pin"),
+                    media_dims=self.app.probes.probe_dimensions(fp),
+                )
+            except CorruptNotesError as exc:
+                send_json(self, {"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
             send_json(self, {"ok": True, "note": note, "notes": saved}, status=HTTPStatus.CREATED)
             return
 
         if parsed.path == "/api/proxy":
+            if not self.app.proxies.enabled:
+                send_json(
+                    self,
+                    {"status": "disabled", "enabled": False, "error": "Server-side proxy transcoding is disabled"},
+                    status=HTTPStatus.FORBIDDEN,
+                )
+                return
             rel = str(body.get("path", ""))
             fp = self.app.resolve_path(rel)
             if not fp or not fp.is_file() or fp.suffix.lower() not in VIDEO_EXTS:
@@ -319,15 +358,35 @@ class ReviewHandler(BaseHTTPRequestHandler):
                     send_json(self, {"error": "Empty note"}, status=HTTPStatus.BAD_REQUEST)
                     return
 
-            target, saved = self.app.notes.update(
-                fp,
-                nid,
-                text=new_text,
-                resolved=body["resolved"] if "resolved" in body else None,
-                pin_present="pin" in body,
-                raw_pin=body.get("pin"),
-                media_dims=self.app.probes.probe_dimensions(fp),
-            )
+            expected_rev = None
+            if body.get("expected_revision") is not None:
+                try:
+                    expected_rev = int(body["expected_revision"])
+                except (TypeError, ValueError):
+                    send_json(self, {"error": "Invalid expected_revision"}, status=HTTPStatus.BAD_REQUEST)
+                    return
+
+            try:
+                target, saved = self.app.notes.update(
+                    fp,
+                    nid,
+                    text=new_text,
+                    resolved=body["resolved"] if "resolved" in body else None,
+                    pin_present="pin" in body,
+                    raw_pin=body.get("pin"),
+                    media_dims=self.app.probes.probe_dimensions(fp),
+                    expected_revision=expected_rev,
+                )
+            except NoteConflictError as exc:
+                send_json(
+                    self,
+                    {"error": "Note was modified by another device", "note": exc.note, "notes": exc.notes},
+                    status=HTTPStatus.CONFLICT,
+                )
+                return
+            except CorruptNotesError as exc:
+                send_json(self, {"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
             if not target:
                 send_json(self, {"error": "Note not found"}, status=HTTPStatus.NOT_FOUND)
                 return
@@ -352,7 +411,11 @@ class ReviewHandler(BaseHTTPRequestHandler):
             if not fp or not fp.is_file() or fp.suffix.lower() not in MEDIA_EXTS:
                 send_json(self, {"error": "Media not found"}, status=HTTPStatus.NOT_FOUND)
                 return
-            saved = self.app.notes.delete(fp, nid)
+            try:
+                saved = self.app.notes.delete(fp, nid)
+            except CorruptNotesError as exc:
+                send_json(self, {"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
             send_json(self, {"ok": True, "notes": saved})
             return
         send_json(self, {"error": "Not found"}, status=HTTPStatus.NOT_FOUND)

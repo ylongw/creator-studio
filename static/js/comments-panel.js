@@ -224,7 +224,7 @@ export class CommentsPanel {
       jump.append(anchor);
 
       const resolve = action("resolve", note.resolved ? "重新打开" : "标为已解决", () =>
-        this.save("PATCH", { id: note.id, resolved: !note.resolved }));
+        this.save("PATCH", { id: note.id, resolved: !note.resolved, expected_revision: note.revision }));
       resolve.setAttribute("aria-pressed", Boolean(note.resolved));
       const edit = action("edit", "编辑批注", () => this.edit(row, note));
       const remove = action("trash", "删除批注", () => this.remove(note.id));
@@ -266,7 +266,9 @@ export class CommentsPanel {
     };
     form.onsubmit = e => {
       e.preventDefault();
-      if (field.value.trim()) this.save("PATCH", { id: note.id, text: field.value.trim() });
+      if (field.value.trim()) {
+        this.save("PATCH", { id: note.id, text: field.value.trim(), expected_revision: note.revision });
+      }
     };
     field.focus();
   }
@@ -313,7 +315,19 @@ export class CommentsPanel {
       this.applyNotes(result.notes);
       if (this.activeId) this.highlight(this.activeId, true);
     } catch (error) {
-      showToast("保存失败 · " + error.message);
+      if (error.status === 409) {
+        showToast("批注已被其他设备更新，已自动刷新");
+        if (this.item?.rel === path) {
+          if (Array.isArray(error.data?.notes)) this.applyNotes(error.data.notes);
+          else {
+            apiJson("/api/notes?path=" + encodeURIComponent(path))
+              .then(res => { if (this.item?.rel === path) this.applyNotes(res.notes); })
+              .catch(() => {});
+          }
+        }
+      } else {
+        showToast("保存失败 · " + error.message);
+      }
     } finally {
       this.pending.delete(path);
       if (this.item?.rel === path) this.updateComposer();

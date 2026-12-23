@@ -17,16 +17,33 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 STATIC_DIR = REPO_ROOT / "static"
 
 
+def _parse_bool(raw, default: bool = True) -> bool:
+    if raw is None:
+        return default
+    if isinstance(raw, bool):
+        return raw
+    s = str(raw).strip().lower()
+    if s in ("0", "false", "no", "off", "disabled"):
+        return False
+    if s in ("1", "true", "yes", "on", "enabled"):
+        return True
+    return default
+
+
 @dataclass
 class ServerConfig:
     host: str = "0.0.0.0"
     port: int = 8765
     projects_root: Path = Path.cwd()
     proxy_cache_dir: Path = REPO_ROOT / ".proxy_cache"
+    notes_root: Path | None = None
+    proxy_enabled: bool = True
+    ffprobe_enabled: bool = True
     proxy_max_height: int = 1080
     proxy_video_bitrate: str = "5M"
     auth_token: str = ""
     scan_ttl_s: float = 5.0
+    max_doc_bytes: int = 2 * 1024 * 1024
     static_dir: Path = STATIC_DIR
 
 
@@ -39,6 +56,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--host", default=None, help="Bind host (default: 0.0.0.0)")
     ap.add_argument("--port", type=int, default=None, help="Bind port (default: 8765)")
     ap.add_argument("--cache-dir", default=None, help="Directory for 1080p proxy & metadata cache")
+    ap.add_argument("--notes-root", default=None, help="Optional separate writable directory for review notes (allows read-only projects_root)")
+    ap.add_argument("--no-proxy", action="store_true", help="Disable server-side FFmpeg proxy transcoding")
+    ap.add_argument("--no-ffprobe", action="store_true", help="Disable background ffprobe subprocesses")
     ap.add_argument("--token", default=None, help="Optional auth token for remote access")
     return ap
 
@@ -49,10 +69,14 @@ def load_config(args: argparse.Namespace) -> ServerConfig:
         "port": 8765,
         "projects_root": str(Path.cwd()),
         "proxy_cache_dir": str(REPO_ROOT / ".proxy_cache"),
+        "notes_root": "",
+        "proxy_enabled": True,
+        "ffprobe_enabled": True,
         "proxy_max_height": 1080,
         "proxy_video_bitrate": "5M",
         "auth_token": "",
         "scan_ttl_s": 5.0,
+        "max_doc_bytes": 2 * 1024 * 1024,
     }
 
     cfg_path_raw = args.config or os.environ.get("REVIEW_CONFIG") or ""
@@ -60,7 +84,7 @@ def load_config(args: argparse.Namespace) -> ServerConfig:
     if cfg_path.is_file():
         loaded = json.loads(cfg_path.read_text(encoding="utf-8"))
         if isinstance(loaded, dict):
-            for path_key in ("projects_root", "proxy_cache_dir"):
+            for path_key in ("projects_root", "proxy_cache_dir", "notes_root"):
                 if path_key in loaded and loaded[path_key]:
                     p = Path(str(loaded[path_key])).expanduser()
                     if not p.is_absolute():
@@ -75,6 +99,16 @@ def load_config(args: argparse.Namespace) -> ServerConfig:
         raw["projects_root"] = str(Path(os.environ["REVIEW_PROJECTS_ROOT"]).expanduser().resolve())
     if os.environ.get("REVIEW_CACHE_DIR"):
         raw["proxy_cache_dir"] = str(Path(os.environ["REVIEW_CACHE_DIR"]).expanduser().resolve())
+    if os.environ.get("REVIEW_NOTES_ROOT"):
+        raw["notes_root"] = str(Path(os.environ["REVIEW_NOTES_ROOT"]).expanduser().resolve())
+    if os.environ.get("REVIEW_PROXY_ENABLED") is not None:
+        raw["proxy_enabled"] = _parse_bool(os.environ["REVIEW_PROXY_ENABLED"], default=True)
+    if os.environ.get("REVIEW_FFPROBE_ENABLED") is not None:
+        raw["ffprobe_enabled"] = _parse_bool(os.environ["REVIEW_FFPROBE_ENABLED"], default=True)
+    if os.environ.get("REVIEW_SCAN_TTL_S"):
+        raw["scan_ttl_s"] = float(os.environ["REVIEW_SCAN_TTL_S"])
+    if os.environ.get("REVIEW_MAX_DOC_BYTES"):
+        raw["max_doc_bytes"] = int(os.environ["REVIEW_MAX_DOC_BYTES"])
     if os.environ.get("REVIEW_AUTH_TOKEN") is not None:
         raw["auth_token"] = os.environ["REVIEW_AUTH_TOKEN"]
 
@@ -86,18 +120,31 @@ def load_config(args: argparse.Namespace) -> ServerConfig:
         raw["projects_root"] = str(Path(args.root).expanduser().resolve())
     if args.cache_dir is not None:
         raw["proxy_cache_dir"] = str(Path(args.cache_dir).expanduser().resolve())
+    if getattr(args, "notes_root", None) is not None:
+        raw["notes_root"] = str(Path(args.notes_root).expanduser().resolve())
+    if getattr(args, "no_proxy", False):
+        raw["proxy_enabled"] = False
+    if getattr(args, "no_ffprobe", False):
+        raw["ffprobe_enabled"] = False
     if args.token is not None:
         raw["auth_token"] = args.token
+
+    notes_root_raw = str(raw.get("notes_root") or "").strip()
+    notes_root = Path(notes_root_raw).expanduser().resolve() if notes_root_raw else None
 
     return ServerConfig(
         host=str(raw["host"]),
         port=int(raw["port"]),
         projects_root=Path(raw["projects_root"]).resolve(),
         proxy_cache_dir=Path(raw["proxy_cache_dir"]).resolve(),
+        notes_root=notes_root,
+        proxy_enabled=_parse_bool(raw.get("proxy_enabled"), default=True),
+        ffprobe_enabled=_parse_bool(raw.get("ffprobe_enabled"), default=True),
         proxy_max_height=int(raw.get("proxy_max_height", 1080)),
         proxy_video_bitrate=str(raw.get("proxy_video_bitrate", "5M")),
         auth_token=str(raw.get("auth_token", "") or "").strip(),
         scan_ttl_s=float(raw.get("scan_ttl_s", 5.0)),
+        max_doc_bytes=int(raw.get("max_doc_bytes", 2 * 1024 * 1024)),
     )
 
 

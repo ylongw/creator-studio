@@ -46,9 +46,11 @@ class CreatorConfig:
     library_root: Path
     nas_raw_luna: str = ""
     nas_raw_sony: str = ""
+    nas_review_dir: str = ""
     nas_output_dir: str = ""
     nas_ssh_host: str = ""
     nas_ssh_raw_luna: str = ""
+    nas_ssh_review_dir: str = ""
     immich_url: str = ""
     immich_album_name: str = "Creator_Out"
     review_url: str = ""
@@ -61,6 +63,10 @@ class CreatorConfig:
     @property
     def immich_api_key(self) -> str:
         return os.environ.get("IMMICH_API_KEY", "").strip()
+
+    @property
+    def review_token(self) -> str:
+        return (os.environ.get("REVIEW_AUTH_TOKEN") or os.environ.get("REVIEW_TOKEN") or "").strip()
 
 
 def load_creator_config(
@@ -99,9 +105,11 @@ def load_creator_config(
         library_root=library,
         nas_raw_luna=str(os.environ.get("NAS_RAW_LUNA") or raw.get("nas_raw_luna") or ""),
         nas_raw_sony=str(os.environ.get("NAS_RAW_SONY") or raw.get("nas_raw_sony") or ""),
+        nas_review_dir=str(os.environ.get("NAS_REVIEW_DIR") or raw.get("nas_review_dir") or ""),
         nas_output_dir=str(os.environ.get("NAS_OUTPUT_DIR") or raw.get("nas_output_dir") or ""),
         nas_ssh_host=str(os.environ.get("NAS_SSH_HOST") or raw.get("nas_ssh_host") or ""),
         nas_ssh_raw_luna=str(os.environ.get("NAS_SSH_RAW_LUNA") or raw.get("nas_ssh_raw_luna") or ""),
+        nas_ssh_review_dir=str(os.environ.get("NAS_SSH_REVIEW_DIR") or raw.get("nas_ssh_review_dir") or ""),
         immich_url=str(os.environ.get("IMMICH_URL") or raw.get("immich_url") or "").rstrip("/"),
         immich_album_name=str(os.environ.get("IMMICH_ALBUM_NAME") or raw.get("immich_album_name") or "Creator_Out"),
         review_url=str(os.environ.get("REVIEW_URL") or raw.get("review_url") or "").rstrip("/"),
