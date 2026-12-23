@@ -29,11 +29,12 @@
        1. **时间轴独立切镜（Timeline Cutaway）**：渲染 `3–6 秒` 亮白/浅灰 Apple Editorial 风格 3D 爆炸拆解、平滑环绕旋转或架构数据流动画（`60000/1001` 或 `60 fps` 转精确有理数 CFR，Rec.709），直接切入主时间轴并配套 `whoosh`/`mechanical-lock`/`pop` 音效。
        2. **画中画叠加（Picture-in-Picture / Alpha Overlay）**：用 Remotion 导出带透明通道的 `ProRes 4444 (yuva444p10le)` 或圆角半透明精装卡片，悬浮叠加在实拍装机、口播讲解或成品照片（配合轻微 Ken Burns 推镜）之上，实时指示内部零件与接口位置。
      - **统一视觉与工程纪律**：调用仓内 `.agents/skills/remotion-*` 技能规范编写，字体统一苹方 / 思源黑体、零暗色重底框、零价格；Remotion 源码留存在项目 `remotion/` 或 `edit/vN/remotion/` 以保证全量可复现。
-5. **封面**：
-   - 出 **4:3** 与 **3:4** 两版，人物正面自然姿势或极简亮白实拍主图；封面与标题不放价格（避免平台限流），视频正文可呈现价格。
-6. **质检、远程审片与交付**：
+5. **封面（B 站 / 抖音 / 小红书全平台统一双比例）**：
+   - 统一出 **`4:3`（横版）与 `3:4`（竖版）两版封面**（B 站新版同样需要 4:3 + 3:4 双比例封面，无需单独做 16:9）；构图采用人物正面自然姿势或极简亮白实拍主图；封面与标题严禁放价格（避免平台限流），视频正文口播可呈现价格。
+6. **质检、远程审片、归档与自动投草稿箱**：
    - 审阅迭代默认导出 **`1080p @ 5–6 Mbps`** 审片版（快速拉流零卡顿），通过 `review_server.py` 远程审片工作台打点批注。
-   - 定版后一键切换 `--res 4k` 输出 `4K @ 30 Mbps` 母带，运行 `python -m creator_kit.qc` 全检通过后，执行 `python -m creator_kit.publish_immich` 备份到 NAS 输出目录并上传成片 + 双版封面至 Immich `Creator_Out` 相册。
+   - 定版后一键切换 `--res 4k` **默认仅输出最高画质母带**（`4K @ 30 Mbps`，抖音 / B 站 / 小红书全平台统一上传 4K，不再单独输出 `1080p` 抖音版），运行 `python -m creator_kit.qc` 全检通过后，执行 `python -m creator_kit.publish_immich` 备份到 NAS 输出目录并上传成片 + `4:3`/`3:4` 双版封面至 Immich `Creator_Out` 相册。
+   - 如需自动投草稿箱（B 站 / 抖音 / 小红书），在已登录 Chrome 的 macOS 端运行 `creator-draft-upload --platform <bilibili|douyin|xiaohongshu> --video <4k.mp4> --cover-4x3 <4x3.jpg> --cover-3x4 <3x4.jpg> --title ... --desc-file ...`（内置 ASCII 路径硬链、`app.setValue()`、MRTR 防超限分批、AX 封面按钮确认与严禁自动发布红线）。
 
 ---
 

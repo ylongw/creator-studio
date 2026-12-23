@@ -11,7 +11,8 @@
 1. **双端一致的剪辑与渲染管线 (`creator_kit/`)**：
    - **自动硬件编解码 (`platform_hw.py`)**：macOS 走 Apple VideoToolbox (`h264_videotoolbox` + `aac_at`)；Windows NVIDIA GPU 走 CUDA + `h264_nvenc` + `aac`；无独显环境自动降级 `libx264`。
    - **双端视觉风格一致的字体映射 (`fonts.py`)**：macOS 使用 **苹方 (`PingFang SC`)** + `Helvetica Neue` + `Menlo`；Windows 使用 **思源黑体 (`Source Han Sans SC` / `NotoSansSC-VF.ttf`)** + `Segoe UI` + `Consolas`。
-   - **两阶段渲染预设**：审阅阶段默认输出 `1080p @ 5–6M`（远程手机/电脑拉流零卡顿），定版后一键切换 `--res 4k` 输出 `4K @ 30M` Rec.709 母带。
+   - **可复用画面滤镜与人声效果预设 (`looks.py` + `voice_fx.py` + `presets/`)**：采用数据与引擎分离架构，内置通用版 **Sony A7C2 `NT` 柔和泛白 33³ 3D LUT (`sony_a7c2_nt`)** 与 **Luna 内置麦 WPE 盲去混响近讲预设 (`luna_builtin_dereverb`)**；新增滤镜或人声风格只需在 `presets/` 增加 JSON / `.cube`，无需改引擎代码。
+   - **两阶段渲染预设**：审阅阶段默认输出 `1080p @ 5–6M`（远程手机/电脑拉流零卡顿），定版后**全平台统一仅输出最高画质 `--res 4k`（`4K @ 30M` Rec.709 母带）**。
    - **安全拉片与质检 (`ingest.py` / `qc.py` / `asr.py`)**：从 NAS 共享只读拷贝并 SHA-256 校验至本地 SSD `footage/`（永不原地改删 NAS 原片）；Windows CUDA `faster-whisper` 极速口播转写；自动化 `-16 LUFS` 响度、真峰值、黑场/静音、PTS 与抽帧拼板质检。
 2. **大屏视频 & 封面远程审片工作台 (`review_server.py` / `server/` / `static/`)**：
    - 零外部依赖（Python 3.10+ 标准库 + 原生 ES Modules），支持 **视频审阅台 (`/`)** 与 **封面审阅台 (`/covers`)**。
@@ -29,7 +30,8 @@
 creator-studio/
 ├── AGENTS.md                         # AI Agent 双端统一剪辑接管规范
 ├── workflows/                        # 日常随拍 / 数码开箱 / 一图流 Live Photo 工作流文档
-├── creator_kit/                      # 跨平台核心剪辑、拉片、转写、质检与 Immich 交付库
+├── creator_kit/                      # 跨平台核心剪辑、滤镜/人声预设、拉片、转写、质检与交付库
+├── presets/                          # 数据驱动预设注册表（looks/*.json + luts/*.cube，voice/*.json）
 ├── preprocess/                       # A7C II 专属 Gyroflow 增稳与 S-Log3 ACES2 还原
 ├── review_server.py                  # 审片工作台入口（兼容原 video-review-tool 命令）
 ├── server/ & static/                 # 审片台后端与前端（v3 Cinema Studio）
@@ -96,9 +98,21 @@ python3 -m creator_kit.asr /path/to/clip.mp4
 # 3) 自动化视频质检（响度 / 真峰值 / 黑场 / 静音 / 截图拼板）
 python3 -m creator_kit.qc /path/to/rendered.mp4
 
-# 4) 定版交付：备份 NAS + 上传成片与双封面至 Immich Creator_Out 相册
+# 4) 定版交付：备份 NAS + 上传成片与 4:3/3:4 双封面至 Immich Creator_Out 相册
 python3 -m creator_kit.publish_immich final_4k.mp4 cover_4x3.jpg cover_3x4.jpg \
   --album Creator_Out --nas-subfolder 2026/MyProject
+
+# 5) 一键自动投草稿箱（macOS Codex Computer Use 操作真实 Chrome，支持 B站/抖音/小红书，绝不自动发布）
+./scripts/creator-draft-upload --platform douyin \
+  --video final_4k.mp4 --cover-4x3 cover_4x3.jpg --cover-3x4 cover_3x4.jpg \
+  --title "你的标题" --desc-file desc.txt --tags "标签1,标签2" \
+  --screenshot-dir ./draft_verify
+
+# 6) 查看与调用可复用画面滤镜 / 人声去混响预设
+python3 -m creator_kit.looks --list
+python3 -m creator_kit.looks --build-vf sony_a7c2_nt --width 3840 --height 2160
+python3 -m creator_kit.voice_fx --list
+python3 -m creator_kit.voice_fx raw_voice.wav clean_voice.wav --preset luna_builtin_dereverb
 ```
 
 ---
