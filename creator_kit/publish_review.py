@@ -296,7 +296,16 @@ def publish_ssh(pkg: dict, ssh_host: str, remote_review_dir: str) -> dict:
         f"cat {shlex.quote(remote_edit + '/.review_package.json')}; else echo EXISTS_NO_MARKER; fi; "
         f"else echo NOT_FOUND; fi"
     )
-    chk = sp.run(["ssh", "-n", "-o", "BatchMode=yes", ssh_host, check_cmd], capture_output=True, text=True, check=True)
+    chk = sp.run(
+        ["ssh", "-n", "-o", "BatchMode=yes", ssh_host, check_cmd],
+        stdin=sp.DEVNULL,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=30,
+        check=True,
+    )
     out = chk.stdout.strip()
     if out != "NOT_FOUND":
         try:
@@ -322,7 +331,7 @@ def publish_ssh(pkg: dict, ssh_host: str, remote_review_dir: str) -> dict:
         if pkg["cover_files"]:
             dirs_to_make.append(f"{remote_stage}/covers/{ver}")
         mkdir_cmd = "mkdir -p " + " ".join(shlex.quote(d) for d in [f"{remote_proj}/edit", f"{remote_proj}/covers", *dirs_to_make])
-        sp.run(["ssh", "-n", "-o", "BatchMode=yes", ssh_host, mkdir_cmd], check=True)
+        sp.run(["ssh", "-n", "-o", "BatchMode=yes", ssh_host, mkdir_cmd], stdin=sp.DEVNULL, timeout=30, check=True)
 
         # Upload every file via sftp -b
         sftp_lines: list[str] = []
@@ -337,25 +346,25 @@ def publish_ssh(pkg: dict, ssh_host: str, remote_review_dir: str) -> dict:
             sp.run(
                 ["sftp", "-o", "BatchMode=yes", "-b", str(batch_file), ssh_host],
                 stdin=sp.DEVNULL,
+                timeout=300,
                 check=True,
             )
 
-            # 3. Verify SHA-256 remotely and atomically move into place
-            verify_lines = [
-                "set -e",
-                f"cd {shlex.quote(remote_stage)}",
-            ]
+            # 3. Verify SHA-256 remotely and atomically move into place (single-line shell cmd for Windows ssh.exe)
+            verify_cmds = [f"cd {shlex.quote(remote_stage)}"]
             for rel_key, expected in sorted(pkg["checksums"].items()):
-                verify_lines.append(f"printf '%s  %s\\n' {shlex.quote(expected)} {shlex.quote(rel_key)} | sha256sum -c - >/dev/null")
-            if pkg["cover_files"]:
-                verify_lines.append(
-                    f"if [ ! -e {shlex.quote(remote_covers)} ]; then mv {shlex.quote(remote_stage + '/covers/' + ver)} {shlex.quote(remote_covers)}; fi"
+                verify_cmds.append(
+                    f"printf '%s  %s\\n' {shlex.quote(expected)} {shlex.quote(rel_key)} | sha256sum -c - >/dev/null"
                 )
-            verify_lines.append(f"mv {shlex.quote(remote_stage + '/edit/' + ver)} {shlex.quote(remote_edit)}")
-            verify_lines.append(f"rm -rf {shlex.quote(remote_stage)}")
-            sp.run(["ssh", "-n", "-o", "BatchMode=yes", ssh_host, "\n".join(verify_lines)], check=True)
+            if pkg["cover_files"]:
+                verify_cmds.append(
+                    f"( [ -e {shlex.quote(remote_covers)} ] || mv {shlex.quote(remote_stage + '/covers/' + ver)} {shlex.quote(remote_covers)} )"
+                )
+            verify_cmds.append(f"mv {shlex.quote(remote_stage + '/edit/' + ver)} {shlex.quote(remote_edit)}")
+            verify_cmds.append(f"rm -rf {shlex.quote(remote_stage)}")
+            sp.run(["ssh", "-n", "-o", "BatchMode=yes", ssh_host, " && ".join(verify_cmds)], stdin=sp.DEVNULL, timeout=120, check=True)
         except Exception:
-            sp.run(["ssh", "-n", "-o", "BatchMode=yes", ssh_host, f"rm -rf {shlex.quote(remote_stage)}"], check=False)
+            sp.run(["ssh", "-n", "-o", "BatchMode=yes", ssh_host, f"rm -rf {shlex.quote(remote_stage)}"], stdin=sp.DEVNULL, timeout=30, check=False)
             raise
 
     return {"status": "published", "project": proj, "version": ver, "dest": f"{ssh_host}:{remote_edit}"}
