@@ -69,7 +69,7 @@ PLATFORMS: dict[str, PlatformSpec] = {
         extra_rules=(
             "- **封面设置（优先 4:3 横版封面；若有 3:4 槽位再补传 3:4）**：B 站新版横屏视频「封面制作」弹窗通常展示 **4:3（首页推荐）+ 16:9（个人空间）** 双比例同步预览（无独立 3:4 槽位时只上传 `4:3` 封面即可；若页面确有 3:4 独立槽位再补传 `3:4` 封面）。"
             "打开「更改封面 / 上传封面」→ 切到「上传封面」上传 `4:3` 封面；"
-            "确认按钮处理：先查找独立 AX「完成 / 确认」按钮；**若 B 站弹窗把底部「取消 完成」合并为单个 AX 容器节点，直接取该 AX 节点的 `frame`，点击其右侧蓝色「完成」按钮中心（约 `frame.x + frame.width * 0.78, frame.y + frame.height * 0.50`）**，随后立刻截屏核验弹窗已关闭且主表单封面缩略图已清晰显示。\n"
+            "确认按钮处理：先查是否有独立 AX `button`「完成」；**若 B 站弹窗将底部「取消 完成」合并为文本节点未暴露独立 AX 按钮 ID，直接按当前 `getAXStateAndScreenshot()` 截图中右下角蓝色「完成」按钮的视觉坐标 `await app.click([x, y])` 点击**，随后立刻截屏核验弹窗已关闭且主表单封面缩略图已清晰显示。\n"
             "- **类型与分区**：确认类型为「自制」（若页面展示该项），分区按给定 `--partition` 选择（默认「科技数码」）。\n"
             "- **标签**：先清理无关自动标签，再逐个填入目标标签（每次 `cua_repl` 最多填 1–2 个标签 + `Return`，严禁一次堆叠 3 个以上 `setValue`）。\n"
             "- **草稿保存**：确认视频显示「上传完成」且封面缩略图已生效后，滚到底部点击「存草稿」，等待跳转到草稿箱并截屏核验草稿列表缩略图。"
@@ -262,7 +262,7 @@ def build_cua_prompt(
 1. **原生文件选择框极速选文件**：点击网页上传按钮唤起 macOS Open 弹窗后，按 `super+shift+g` 打开路径跳转框，用 `await app.setValue(<路径输入框id>, '<纯ASCII绝对路径>')` + `Return` + `Return` 直接选中文件（不要用慢速 `pbcopy` 切 shell 粘贴路径，也不要手动逐级点目录）。
 2. **严格控制单次 `cua_repl` 动作数（防 MRTR 超限）**：每次 `cua_repl` 调用最多执行 **2–3 个交互动作**；输入多个标签时每次最多填 **1–2 个标签**，严禁一次堆叠 4 个以上 `setValue`。
 3. **正文/中文输入**：单行输入框优先 `app.setValue(id, text)`；若富文本简介框忽略 `setValue`，先点击聚焦再用 `await app.paste(text)` 直接粘贴，避免触发中文输入法错乱。
-4. **封面弹窗确认 + 主页截图复核**：封面上传后，优先 `getAXStateAndScreenshot()` 找到弹窗底部独立的 AX「完成 / 确定」按钮点击；若平台将「取消 / 完成」合并为单个 AX 容器节点，则按该 AX 节点的 `frame` 精确计算右侧「完成」按钮中心点击（严禁不查 AX frame 盲猜全屏坐标），回到主编辑页后必须截屏确认封面缩略图已清晰生效，再保存草稿。
+4. **封面弹窗确认 + 主页截图复核**：封面上传后，优先找独立 AX「完成 / 确定」按钮点击（`app.click(axId)`）；若弹窗未暴露独立 AX 按钮（如将「取消 完成」合并为文本节点），直接按最新 `getAXStateAndScreenshot()` 截图中右下角蓝色「完成 / 确定」按钮中心坐标 `app.click([x, y])` 点击，回到主编辑页后必须截屏确认封面缩略图已清晰生效，再保存草稿。
 
 ## 三、本次投稿素材与表单内容
 - **目标平台**：{spec.name}（`{spec.upload_url}`）
@@ -456,8 +456,9 @@ def run_local(args: argparse.Namespace) -> int:
             if err_tail:
                 sys.stderr.write("\n".join(err_tail) + "\n")
 
+    draft_not_saved = any(kw in out_text for kw in ("尚未保存草稿", "草稿尚未保存", "未保存草稿", "尚未点击「存草稿」"))
     ledger_updated = False
-    if rc == 0 and getattr(args, "project", ""):
+    if rc == 0 and not draft_not_saved and getattr(args, "project", ""):
         try:
             from creator_kit.publish_ledger import record_platform_status
             record_platform_status(
