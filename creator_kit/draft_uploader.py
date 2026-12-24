@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One-click video draft uploader for Bilibili / Douyin / Xiaohongshu via Codex Computer Use.
+"""One-click video draft uploader for Douyin & Bilibili via Codex Computer Use.
 
 Runs Codex's built-in macOS Computer Use (`cua_repl` + `SkyComputerUseService`)
 against a real logged-in Google Chrome (zero CDP automation fingerprint),
@@ -67,10 +67,9 @@ PLATFORMS: dict[str, PlatformSpec] = {
         publish_button_forbidden="立即投稿",
         max_title_chars=80,
         extra_rules=(
-            "- **双比例封面（4:3 横版 + 3:4 竖版）**：B 站新版封面编辑弹窗同时支持 4:3 与 3:4 双比例封面。"
-            "打开「更改封面 / 上传封面」→ 切到「上传封面」→ 若弹窗提供 4:3 与 3:4 两个独立上传/裁剪标签，"
-            "请分别上传对应的 `4:3` 与 `3:4` 封面文件；若仅显示单张上传入口则先上传 `4:3` 封面并在弹窗内切到竖版/3:4 槽位上传 `3:4` 封面。"
-            "点击弹窗底部真正的 AX「完成 / 确认」按钮（严禁盲猜坐标！），回到主表单后必须截屏确认封面缩略图已清晰显示。\n"
+            "- **封面设置（优先 4:3 横版封面；若有 3:4 槽位再补传 3:4）**：B 站新版横屏视频「封面制作」弹窗通常展示 **4:3（首页推荐）+ 16:9（个人空间）** 双比例同步预览（无独立 3:4 槽位时只上传 `4:3` 封面即可；若页面确有 3:4 独立槽位再补传 `3:4` 封面）。"
+            "打开「更改封面 / 上传封面」→ 切到「上传封面」上传 `4:3` 封面；"
+            "确认按钮处理：先查找独立 AX「完成 / 确认」按钮；**若 B 站弹窗把底部「取消 完成」合并为单个 AX 容器节点，直接取该 AX 节点的 `frame`，点击其右侧蓝色「完成」按钮中心（约 `frame.x + frame.width * 0.78, frame.y + frame.height * 0.50`）**，随后立刻截屏核验弹窗已关闭且主表单封面缩略图已清晰显示。\n"
             "- **类型与分区**：确认类型为「自制」（若页面展示该项），分区按给定 `--partition` 选择（默认「科技数码」）。\n"
             "- **标签**：先清理无关自动标签，再逐个填入目标标签（每次 `cua_repl` 最多填 1–2 个标签 + `Return`，严禁一次堆叠 3 个以上 `setValue`）。\n"
             "- **草稿保存**：确认视频显示「上传完成」且封面缩略图已生效后，滚到底部点击「存草稿」，等待跳转到草稿箱并截屏核验草稿列表缩略图。"
@@ -93,23 +92,6 @@ PLATFORMS: dict[str, PlatformSpec] = {
             "注意：直接整段粘贴的 `#话题` 在抖音富文本编辑器中可能仍为纯文本，若页面提供「#添加话题」按钮可顺手选 1–2 个核心话题，或在最终核验清单里明示需人工点选话题标签。\n"
             "- **草稿保存**：等待视频上传进度达到 100% / 上传完成（4K 大文件可能需要 3–4 分钟，期间每 15–20 秒检查一次，不必高频刷屏），"
             "确认双封面、标题、简介均已就位后，滚到底部点击 **「暂存离开」**（若弹出二次确认框则确认「暂存离开」），等待进入草稿提示页或草稿箱后截屏验证。"
-        ),
-    ),
-    "xiaohongshu": PlatformSpec(
-        key="xiaohongshu",
-        name="小红书创作服务平台",
-        upload_url="https://creator.xiaohongshu.com/publish/publish?from=tab_switch&target=video",
-        draft_button_hint="暂存离开",
-        publish_button_forbidden="发布",
-        max_title_chars=20,
-        extra_rules=(
-            "- **封面设置（优先 3:4 竖版封面）**：小红书推荐 3:4 竖版封面（或按页面弹窗支持同时上传 3:4 / 4:3）。"
-            "视频开始上传后，点击「设置封面 / 更改封面」→ 切到「上传封面」→ 用 `super+shift+g` + `app.setValue()` 上传 `3:4` 封面文件（若弹窗同时有横版/4:3 封面槽位再上传 `4:3` 封面），"
-            "点击弹窗底部真正的 AX「确定 / 完成」按钮，回到主表单后截屏确认封面缩略图已清晰生效。\n"
-            "- **标题（≤ 20 字）与正文/话题**：小红书标题上限严格为 20 字，用 `app.setValue` 填入标题；"
-            "正文框（contenteditable 富文本区）先点击聚焦再用 `app.paste(...)` 填入简介与 `#话题`（若弹出话题联想框可按 `Escape` 收起或点选，确保正文完整不丢失）。\n"
-            "- **草稿保存**：等待视频上传完成（4K 文件可能需要 2–4 分钟，期间每 15–20 秒检查一次），确认封面缩略图、标题、正文均已就位后，"
-            "滚到底部点击 **「暂存离开」**（若弹窗二次确认则点确认暂存，**绝不点击「发布」**！），最后截屏核验草稿保存提示或草稿箱列表。"
         ),
     ),
 }
@@ -217,10 +199,18 @@ def resolve_codex_bin() -> str:
 
 
 def stage_ascii_asset(src: pathlib.Path, dst_dir: pathlib.Path, target_name: str) -> pathlib.Path:
-    """Create a zero-copy pure-ASCII hardlink (falling back to copy) for reliable macOS Open Dialog entry."""
+    """Return a pure-ASCII path for reliable macOS Open Dialog entry.
+
+    If ``src`` already has a pure-ASCII path (e.g. a persistent staging file),
+    reuse it directly so an early abort never unlinks a file Chrome is still
+    chunk-uploading. Otherwise create a zero-copy pure-ASCII hardlink.
+    """
     src_resolved = src.expanduser().resolve()
     if not src_resolved.is_file():
         raise FileNotFoundError(f"Asset file not found: {src_resolved}")
+    src_str = str(src_resolved)
+    if src_str.isascii() and not any(ch.isspace() for ch in src_str):
+        return src_resolved
     suffix = src_resolved.suffix.lower() or ".bin"
     dst = dst_dir / f"{target_name}{suffix}"
     if dst.exists():
@@ -272,7 +262,7 @@ def build_cua_prompt(
 1. **原生文件选择框极速选文件**：点击网页上传按钮唤起 macOS Open 弹窗后，按 `super+shift+g` 打开路径跳转框，用 `await app.setValue(<路径输入框id>, '<纯ASCII绝对路径>')` + `Return` + `Return` 直接选中文件（不要用慢速 `pbcopy` 切 shell 粘贴路径，也不要手动逐级点目录）。
 2. **严格控制单次 `cua_repl` 动作数（防 MRTR 超限）**：每次 `cua_repl` 调用最多执行 **2–3 个交互动作**；输入多个标签时每次最多填 **1–2 个标签**，严禁一次堆叠 4 个以上 `setValue`。
 3. **正文/中文输入**：单行输入框优先 `app.setValue(id, text)`；若富文本简介框忽略 `setValue`，先点击聚焦再用 `await app.paste(text)` 直接粘贴，避免触发中文输入法错乱。
-4. **封面弹窗必按 AX 按钮确认 + 主页截图复核**：封面上传后，先 `getAXStateAndScreenshot()` 找到弹窗底部真正的 AX「完成 / 确定」按钮再点击（**严禁盲猜未缩放屏幕坐标**），回到主编辑页后必须截屏确认封面缩略图已清晰生效，再保存草稿。
+4. **封面弹窗确认 + 主页截图复核**：封面上传后，优先 `getAXStateAndScreenshot()` 找到弹窗底部独立的 AX「完成 / 确定」按钮点击；若平台将「取消 / 完成」合并为单个 AX 容器节点，则按该 AX 节点的 `frame` 精确计算右侧「完成」按钮中心点击（严禁不查 AX frame 盲猜全屏坐标），回到主编辑页后必须截屏确认封面缩略图已清晰生效，再保存草稿。
 
 ## 三、本次投稿素材与表单内容
 - **目标平台**：{spec.name}（`{spec.upload_url}`）
@@ -415,9 +405,19 @@ def run_local(args: argparse.Namespace) -> int:
             cmd.insert(-3, "-c")
             cmd.insert(-3, f'service_tier="{args.service_tier}"')
 
+        caff_proc: subprocess.Popen[Any] | None = None
         try:
             with ev_path.open("w") as evf, err_path.open("w") as errf:
                 proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=evf, stderr=errf, text=True)
+                if sys.platform == "darwin" and os.path.isfile("/usr/bin/caffeinate"):
+                    try:
+                        caff_proc = subprocess.Popen(
+                            ["/usr/bin/caffeinate", "-diu", "-w", str(proc.pid)],
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                        )
+                    except OSError:
+                        caff_proc = None
                 try:
                     proc.communicate(input=prompt, timeout=args.timeout)
                     rc = proc.returncode
@@ -427,6 +427,8 @@ def run_local(args: argparse.Namespace) -> int:
                     proc.wait()
                     rc = 124
         finally:
+            if caff_proc is not None and caff_proc.poll() is None:
+                caff_proc.terminate()
             cleanup = stop_sky()
 
         for line in ev_path.read_text(errors="replace").splitlines():
@@ -454,6 +456,21 @@ def run_local(args: argparse.Namespace) -> int:
             if err_tail:
                 sys.stderr.write("\n".join(err_tail) + "\n")
 
+    ledger_updated = False
+    if rc == 0 and getattr(args, "project", ""):
+        try:
+            from creator_kit.publish_ledger import record_platform_status
+            record_platform_status(
+                args.project,
+                args.platform,
+                "draft",
+                server=getattr(args, "ledger_server", ""),
+                ledger_file=getattr(args, "ledger_file", ""),
+            )
+            ledger_updated = True
+        except Exception as exc:
+            sys.stderr.write(f"[creator-draft-upload] Ledger auto-update skipped: {exc}\n")
+
     summary = {
         "host": socket.gethostname(),
         "platform": args.platform,
@@ -467,6 +484,7 @@ def run_local(args: argparse.Namespace) -> int:
         "usage": usage,
         "sky_cleanup": cleanup,
         "saved_screenshots": saved_shots,
+        "ledger_updated": ledger_updated,
     }
     sys.stderr.write("[creator-draft-upload] " + json.dumps(summary, ensure_ascii=False) + "\n")
     if args.out and out_text:
@@ -479,9 +497,12 @@ def run_local(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="creator-draft-upload",
-        description="Upload video + 4:3/3:4 dual covers + metadata into Bilibili / Douyin / Xiaohongshu Draft Box via Codex Computer Use (Chrome). Never clicks Publish.",
+        description="Upload video + 4:3/3:4 dual covers + metadata into Douyin / Bilibili Draft Box via Codex Computer Use (Chrome). Never clicks Publish.",
     )
-    p.add_argument("--platform", choices=sorted(PLATFORMS.keys()), default="douyin", help="Target creator platform")
+    p.add_argument("--platform", choices=sorted(PLATFORMS.keys()), default="douyin", help="Target video platform (douyin or bilibili)")
+    p.add_argument("--project", default="", help="Optional project ID to auto-mark as 'draft' in publish ledger on success")
+    p.add_argument("--ledger-server", dest="ledger_server", default="", help="Optional review server URL for ledger auto-update")
+    p.add_argument("--ledger-file", dest="ledger_file", default="", help="Optional local publish_ledger.json path for ledger auto-update")
     p.add_argument("--video", help="Path to final rendered MP4 video")
     p.add_argument("--cover-4x3", dest="cover_4x3", default="", help="Path to 4:3 horizontal cover image")
     p.add_argument("--cover-3x4", dest="cover_3x4", default="", help="Path to 3:4 vertical cover image")

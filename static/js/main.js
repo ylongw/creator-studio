@@ -6,6 +6,7 @@ import { CoverStudioView } from "./cover-view.js";
 import { icon, installIcons } from "./icons.js";
 import { mediaURL, renderProjects, renderStrip, routeURL } from "./library.js";
 import { closePinPopover, isPinPopoverOpen } from "./pin-canvas.js";
+import { ScheduleStudioView } from "./schedule-view.js";
 import { VideoStudioView } from "./video-view.js";
 
 installIcons();
@@ -21,6 +22,7 @@ let info;
 let project;
 let selected;
 let covers = false;
+let mode = "video";
 
 function showInspector(open) {
   shell.classList.toggle("right-collapsed", !open);
@@ -39,13 +41,18 @@ const comments = new CommentsPanel({
 });
 const videoView = new VideoStudioView(comments);
 const coverView = new CoverStudioView(comments);
+const scheduleView = new ScheduleStudioView({
+  onLedgerChange: () => renderList(),
+  onOpenReview: (videoRel) => selectMedia("video", videoRel),
+});
 
 function files(group) {
   return covers ? group.covers : group.videos;
 }
 
 function renderList() {
-  renderProjects(projects, covers, project, covers ? remembered.covers : remembered.video);
+  renderProjects(projects, covers, mode === "schedule" ? null : project, covers ? remembered.covers : remembered.video, scheduleView);
+  if (mode === "schedule") scheduleView.render();
 }
 
 function syncDrawer() {
@@ -72,10 +79,40 @@ syncDrawer();
 $("rightRailToggle").onclick = () => showInspector(shell.classList.contains("right-collapsed"));
 $("projectFilter").oninput = renderList;
 
-function selectMedia(nextCovers, path, { push = true, refresh = false } = {}) {
+function selectMedia(nextModeOrCovers, path, { push = true, refresh = false } = {}) {
+  const nextMode = typeof nextModeOrCovers === "boolean"
+    ? (nextModeOrCovers ? "covers" : "video")
+    : nextModeOrCovers;
   closePinPopover();
   if (drawer.open) drawer.close();
-  const routeChanged = nextCovers !== covers;
+
+  if (nextMode === "schedule") {
+    const routeChanged = mode !== "schedule";
+    mode = "schedule";
+    videoView.deactivate();
+    if (routeChanged) $("projectFilter").value = "";
+    shell.classList.add("schedule-mode");
+    const url = "/schedule";
+    if (push && location.pathname + location.search !== url) history.pushState(null, "", url);
+    else if (!push) history.replaceState(null, "", url);
+    for (const link of document.querySelectorAll(".page-nav a")) {
+      if (link.dataset.route === "schedule") link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    }
+    $("videoPage").hidden = true;
+    $("coverPage").hidden = true;
+    $("schedulePage").hidden = false;
+    $("workspaceStatus").hidden = true;
+    document.title = "发布排期 · Creator Studio";
+    renderList();
+    scheduleView.render();
+    return;
+  }
+
+  shell.classList.remove("schedule-mode");
+  const nextCovers = nextMode === "covers";
+  const routeChanged = nextMode !== mode;
+  mode = nextMode;
   covers = nextCovers;
   if (covers) videoView.deactivate();
   if (routeChanged) $("projectFilter").value = "";
@@ -95,11 +132,12 @@ function selectMedia(nextCovers, path, { push = true, refresh = false } = {}) {
   if (push && location.pathname + location.search !== url) history.pushState(null, "", url);
   else if (!push) history.replaceState(null, "", url);
   for (const link of document.querySelectorAll(".page-nav a")) {
-    if ((link.dataset.route === "covers") === covers) link.setAttribute("aria-current", "page");
+    if (link.dataset.route === mode) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
 
   const view = covers ? coverView : videoView;
+  $("schedulePage").hidden = true;
   $("videoPage").hidden = covers || !item;
   $("coverPage").hidden = !covers || !item;
   $("workspaceStatus").hidden = Boolean(item);
@@ -125,8 +163,12 @@ function selectMedia(nextCovers, path, { push = true, refresh = false } = {}) {
 
 function loadLocation(refresh = false) {
   const query = new URLSearchParams(location.search);
+  if (location.pathname.startsWith("/schedule")) {
+    selectMedia("schedule", null, { push: false, refresh });
+    return;
+  }
   const showCovers = location.pathname.startsWith("/covers") || query.has("c");
-  selectMedia(showCovers, query.get(showCovers ? "c" : "v"), { push: false, refresh });
+  selectMedia(showCovers ? "covers" : "video", query.get(showCovers ? "c" : "v"), { push: false, refresh });
 }
 
 window.addEventListener("popstate", () => {
@@ -138,10 +180,11 @@ document.addEventListener("click", event => {
   if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
   if (link.dataset.route) {
-    const next = link.dataset.route === "covers";
-    if (next !== covers) selectMedia(next);
-  } else if (link.dataset.rel !== selected?.rel) selectMedia(covers, link.dataset.rel);
-  else if (drawer.open) drawer.close();
+    const next = link.dataset.route;
+    if (next !== mode) selectMedia(next);
+  } else if (mode === "schedule" || link.dataset.rel !== selected?.rel) {
+    selectMedia(covers ? "covers" : "video", link.dataset.rel);
+  } else if (drawer.open) drawer.close();
 });
 
 $("helpBtn").onclick = () => $("helpDialog").showModal();
@@ -150,14 +193,15 @@ $("shareBtn").onclick = () => {
   const addresses = $("addressList");
   addresses.replaceChildren();
   const rows = [];
+  const currentSharePath = mode === "schedule" ? "/schedule" : routeURL(selected, covers);
   if (location.origin && location.origin !== "null") {
-    rows.push({ label: location.protocol === "https:" ? "当前域名" : "当前地址", url: location.origin + routeURL(selected, covers) });
+    rows.push({ label: location.protocol === "https:" ? "当前域名" : "当前地址", url: location.origin + currentSharePath });
   }
   const endpoints = [{ ip: info.local_hostname, kind: "bonjour" }, ...info.addresses];
   for (const address of endpoints) {
     const host = address.ip.includes(":") ? "[" + address.ip + "]" : address.ip;
     const origin = "http://" + host + ":" + info.port;
-    const url = origin + routeURL(selected, covers);
+    const url = origin + currentSharePath;
     if (!rows.some(item => item.url === url)) {
       rows.push({ label: { bonjour: "Bonjour", tailscale: "Tailscale" }[address.kind] || "局域网", url });
     }
@@ -196,7 +240,7 @@ document.addEventListener("keydown", event => {
   if (key === "]") return $("rightRailToggle").click();
   if (key === "r") return $("refreshBtn").click();
   if (key === "?") return $("helpBtn").click();
-  if (covers || !selected) return;
+  if (mode !== "video" || !selected) return;
   if (key === "c") videoView.setPinMode(!videoView.pinMode);
   else if (key === "m") comments.lockTime();
   else if (key === "," || key === ".") videoView.stepFrame(key === "," ? -1 : 1);
@@ -210,12 +254,15 @@ document.addEventListener("keydown", event => {
 async function boot(refresh = false) {
   $("refreshBtn").disabled = true;
   try {
-    const [network, data] = await Promise.all([
-      apiJson("/api/info"), apiJson(refresh ? "/api/projects?refresh=1" : "/api/projects"),
+    const [network, data, ledgerData] = await Promise.all([
+      apiJson("/api/info"),
+      apiJson(refresh ? "/api/projects?refresh=1" : "/api/projects"),
+      apiJson("/api/ledger"),
     ]);
     info = network;
     videoView.setProxyEnabled(network.proxy_enabled !== false);
     projects = data.projects;
+    scheduleView.setData(ledgerData);
     loadLocation(refresh);
     if (refresh) showToast("已刷新项目");
   } catch (error) {

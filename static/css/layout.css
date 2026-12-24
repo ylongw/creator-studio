@@ -71,9 +71,10 @@ body {
   grid-template-rows: minmax(0, 1fr);
 }
 .studio-shell.left-collapsed { grid-template-columns: minmax(0, 1fr) var(--right); }
-.studio-shell.right-collapsed { grid-template-columns: var(--left) minmax(0, 1fr); }
-.studio-shell.left-collapsed.right-collapsed { grid-template-columns: minmax(0, 1fr); }
-.left-collapsed #leftRail, .right-collapsed #rightRail, #leftRailClose { display: none; }
+.studio-shell.right-collapsed, .studio-shell.schedule-mode { grid-template-columns: var(--left) minmax(0, 1fr); }
+.studio-shell.left-collapsed.right-collapsed, .studio-shell.left-collapsed.schedule-mode { grid-template-columns: minmax(0, 1fr); }
+.left-collapsed #leftRail, .right-collapsed #rightRail, .schedule-mode #rightRail, #leftRailClose { display: none; }
+body:has(.schedule-mode) #rightRailToggle { visibility: hidden; }
 
 .panel {
   display: flex;
@@ -273,7 +274,7 @@ body {
 @media (max-width: 1150px) {
   body { --left: 205px; --right: 282px; --gutter: 12px; }
   .studio-shell { grid-template-columns: minmax(0, 1fr) var(--right); }
-  .studio-shell.right-collapsed { grid-template-columns: minmax(0, 1fr); }
+  .studio-shell.right-collapsed, .studio-shell.schedule-mode { grid-template-columns: minmax(0, 1fr); }
   .studio-shell #leftRail { display: none; }
   #leftRailClose { display: inline-flex; }
   .topbar { grid-template-columns: 1fr auto 1fr; }
@@ -291,7 +292,7 @@ body {
   .studio-shell:not(.right-collapsed) #rightRail {
     height: max(280px, calc(43dvh - var(--top) - var(--bottom) - var(--gutter)));
   }
-  .studio-shell.right-collapsed { grid-template-rows: max(400px, calc(100dvh - var(--top) - var(--bottom))); }
+  .studio-shell.right-collapsed, .studio-shell.schedule-mode { grid-template-rows: max(400px, calc(100dvh - var(--top) - var(--bottom))); }
   #covQuickPills .variant { flex-basis: 84px; }
   .strip { border-top: none; padding-top: 5px; }
 }

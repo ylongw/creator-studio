@@ -21,6 +21,7 @@ services:
       REVIEW_PROJECTS_ROOT: "/review"
       REVIEW_CACHE_DIR: "/state/cache"
       REVIEW_NOTES_ROOT: "/state/notes"
+      REVIEW_LEDGER_PATH: "/state/publish_ledger.json"
       REVIEW_PROXY_ENABLED: "false"
       REVIEW_FFPROBE_ENABLED: "false"
       REVIEW_SCAN_TTL_S: "30"

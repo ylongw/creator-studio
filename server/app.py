@@ -11,6 +11,7 @@ from urllib.parse import parse_qs, urlparse
 from . import __version__
 from .config import ServerConfig, get_local_addresses
 from .http_utils import read_json_body, safe_resolve_project_path, send_json, serve_file_range
+from .ledger import CorruptLedgerError, LedgerConflictError, PublishLedgerStore
 from .media import DOC_EXTS, IMAGE_EXTS, MEDIA_EXTS, VIDEO_EXTS, MediaProbeCache
 from .notes import CorruptNotesError, NoteConflictError, NoteStore
 from .proxy import ProxyManager
@@ -47,6 +48,13 @@ class ReviewApp:
             projects_root=self.projects_root,
             notes_root=self.notes_root,
         )
+        default_ledger = (
+            self.notes_root.parent / "publish_ledger.json"
+            if self.notes_root
+            else self.proxy_cache_dir / "publish_ledger.json"
+        )
+        self.ledger_path = (config.ledger_path or default_ledger).resolve()
+        self.ledger = PublishLedgerStore(self.ledger_path)
         self.scanner = ProjectScanner(
             self.projects_root,
             probes=self.probes,
@@ -133,8 +141,8 @@ class ReviewHandler(BaseHTTPRequestHandler):
             send_json(self, {"error": "Unauthorized"}, status=HTTPStatus.UNAUTHORIZED, head_only=head_only)
             return
 
-        # Dedicated SPA page routes (/ for Cinema Video Studio, /covers for Cover Studio)
-        if path in ("/", "/index.html", "/covers", "/covers/"):
+        # Dedicated SPA page routes (/ for Cinema Video Studio, /covers for Cover Studio, /schedule for Publish Schedule)
+        if path in ("/", "/index.html", "/covers", "/covers/", "/schedule", "/schedule/"):
             q_tok = (qs.get("token") or [""])[0]
             if self.app.auth_token and q_tok == self.app.auth_token:
                 # Persist token in HttpOnly cookie so subsequent /api and /media requests succeed seamlessly
@@ -193,6 +201,17 @@ class ReviewHandler(BaseHTTPRequestHandler):
                 cache_control="no-cache",
                 head_only=head_only,
             )
+            return
+
+        if path == "/api/ledger":
+            assert self.app.scanner is not None
+            projects, _ = self.app.scanner.get_snapshot(force=False)
+            try:
+                view = self.app.ledger.build_view(projects)
+            except CorruptLedgerError as exc:
+                send_json(self, {"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR, head_only=head_only)
+                return
+            send_json(self, view, cache_control="no-cache", head_only=head_only)
             return
 
         if path == "/api/doc":
@@ -327,6 +346,47 @@ class ReviewHandler(BaseHTTPRequestHandler):
             send_json(self, self.app.proxies.ensure(fp))
             return
 
+        if parsed.path == "/api/ledger":
+            pid = str(body.get("id", "")).strip()
+            title = body.get("title") if "title" in body else None
+            note = body.get("note") if "note" in body else None
+            created_date = body.get("created_date") if "created_date" in body else None
+            platforms_patch = body.get("platforms") if isinstance(body.get("platforms"), dict) else None
+            expected_rev = None
+            if body.get("expected_revision") is not None:
+                try:
+                    expected_rev = int(body["expected_revision"])
+                except (TypeError, ValueError):
+                    send_json(self, {"error": "Invalid expected_revision"}, status=HTTPStatus.BAD_REQUEST)
+                    return
+            try:
+                saved = self.app.ledger.upsert(
+                    pid,
+                    title=str(title) if title is not None else None,
+                    note=str(note) if note is not None else None,
+                    created_date=str(created_date) if created_date is not None else None,
+                    platforms_patch=platforms_patch,
+                    expected_revision=expected_rev,
+                )
+                assert self.app.scanner is not None
+                projects, _ = self.app.scanner.get_snapshot(force=False)
+                view = self.app.ledger.build_view(projects)
+            except LedgerConflictError as exc:
+                send_json(
+                    self,
+                    {"error": str(exc), "item": exc.current_item},
+                    status=HTTPStatus.CONFLICT,
+                )
+                return
+            except CorruptLedgerError as exc:
+                send_json(self, {"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
+            except ValueError as exc:
+                send_json(self, {"error": str(exc)}, status=HTTPStatus.BAD_REQUEST)
+                return
+            send_json(self, {"ok": True, "item": saved, **view})
+            return
+
         send_json(self, {"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
 
     def do_PATCH(self):
@@ -418,12 +478,28 @@ class ReviewHandler(BaseHTTPRequestHandler):
                 return
             send_json(self, {"ok": True, "notes": saved})
             return
+        if parsed.path == "/api/ledger":
+            pid = (qs.get("id") or [""])[0].strip()
+            if not pid:
+                send_json(self, {"error": "Missing project id"}, status=HTTPStatus.BAD_REQUEST)
+                return
+            try:
+                deleted = self.app.ledger.delete(pid)
+                assert self.app.scanner is not None
+                projects, _ = self.app.scanner.get_snapshot(force=False)
+                view = self.app.ledger.build_view(projects)
+            except CorruptLedgerError as exc:
+                send_json(self, {"error": str(exc)}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+                return
+            send_json(self, {"ok": True, "deleted": deleted, **view})
+            return
         send_json(self, {"error": "Not found"}, status=HTTPStatus.NOT_FOUND)
 
 
 class ReusableThreadingHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
+    request_queue_size = 128
 
     def __init__(self, server_address, handler_cls, app: ReviewApp, *, quiet: bool = False):
         self.app = app

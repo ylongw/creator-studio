@@ -37,6 +37,7 @@ class ServerConfig:
     projects_root: Path = Path.cwd()
     proxy_cache_dir: Path = REPO_ROOT / ".proxy_cache"
     notes_root: Path | None = None
+    ledger_path: Path | None = None
     proxy_enabled: bool = True
     ffprobe_enabled: bool = True
     proxy_max_height: int = 1080
@@ -57,6 +58,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--port", type=int, default=None, help="Bind port (default: 8765)")
     ap.add_argument("--cache-dir", default=None, help="Directory for 1080p proxy & metadata cache")
     ap.add_argument("--notes-root", default=None, help="Optional separate writable directory for review notes (allows read-only projects_root)")
+    ap.add_argument("--ledger-path", default=None, help="Optional JSON file path for Douyin + Bilibili publish ledger")
     ap.add_argument("--no-proxy", action="store_true", help="Disable server-side FFmpeg proxy transcoding")
     ap.add_argument("--no-ffprobe", action="store_true", help="Disable background ffprobe subprocesses")
     ap.add_argument("--token", default=None, help="Optional auth token for remote access")
@@ -70,6 +72,7 @@ def load_config(args: argparse.Namespace) -> ServerConfig:
         "projects_root": str(Path.cwd()),
         "proxy_cache_dir": str(REPO_ROOT / ".proxy_cache"),
         "notes_root": "",
+        "ledger_path": "",
         "proxy_enabled": True,
         "ffprobe_enabled": True,
         "proxy_max_height": 1080,
@@ -84,7 +87,7 @@ def load_config(args: argparse.Namespace) -> ServerConfig:
     if cfg_path.is_file():
         loaded = json.loads(cfg_path.read_text(encoding="utf-8"))
         if isinstance(loaded, dict):
-            for path_key in ("projects_root", "proxy_cache_dir", "notes_root"):
+            for path_key in ("projects_root", "proxy_cache_dir", "notes_root", "ledger_path"):
                 if path_key in loaded and loaded[path_key]:
                     p = Path(str(loaded[path_key])).expanduser()
                     if not p.is_absolute():
@@ -101,6 +104,8 @@ def load_config(args: argparse.Namespace) -> ServerConfig:
         raw["proxy_cache_dir"] = str(Path(os.environ["REVIEW_CACHE_DIR"]).expanduser().resolve())
     if os.environ.get("REVIEW_NOTES_ROOT"):
         raw["notes_root"] = str(Path(os.environ["REVIEW_NOTES_ROOT"]).expanduser().resolve())
+    if os.environ.get("REVIEW_LEDGER_PATH"):
+        raw["ledger_path"] = str(Path(os.environ["REVIEW_LEDGER_PATH"]).expanduser().resolve())
     if os.environ.get("REVIEW_PROXY_ENABLED") is not None:
         raw["proxy_enabled"] = _parse_bool(os.environ["REVIEW_PROXY_ENABLED"], default=True)
     if os.environ.get("REVIEW_FFPROBE_ENABLED") is not None:
@@ -122,6 +127,8 @@ def load_config(args: argparse.Namespace) -> ServerConfig:
         raw["proxy_cache_dir"] = str(Path(args.cache_dir).expanduser().resolve())
     if getattr(args, "notes_root", None) is not None:
         raw["notes_root"] = str(Path(args.notes_root).expanduser().resolve())
+    if getattr(args, "ledger_path", None) is not None:
+        raw["ledger_path"] = str(Path(args.ledger_path).expanduser().resolve())
     if getattr(args, "no_proxy", False):
         raw["proxy_enabled"] = False
     if getattr(args, "no_ffprobe", False):
@@ -131,6 +138,13 @@ def load_config(args: argparse.Namespace) -> ServerConfig:
 
     notes_root_raw = str(raw.get("notes_root") or "").strip()
     notes_root = Path(notes_root_raw).expanduser().resolve() if notes_root_raw else None
+    ledger_path_raw = str(raw.get("ledger_path") or "").strip()
+    if ledger_path_raw:
+        ledger_path = Path(ledger_path_raw).expanduser().resolve()
+    elif notes_root is not None:
+        ledger_path = (notes_root.parent / "publish_ledger.json").resolve()
+    else:
+        ledger_path = (Path(raw["proxy_cache_dir"]).resolve() / "publish_ledger.json").resolve()
 
     return ServerConfig(
         host=str(raw["host"]),
@@ -138,6 +152,7 @@ def load_config(args: argparse.Namespace) -> ServerConfig:
         projects_root=Path(raw["projects_root"]).resolve(),
         proxy_cache_dir=Path(raw["proxy_cache_dir"]).resolve(),
         notes_root=notes_root,
+        ledger_path=ledger_path,
         proxy_enabled=_parse_bool(raw.get("proxy_enabled"), default=True),
         ffprobe_enabled=_parse_bool(raw.get("ffprobe_enabled"), default=True),
         proxy_max_height=int(raw.get("proxy_max_height", 1080)),

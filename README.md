@@ -14,8 +14,8 @@
    - **可复用画面滤镜与人声效果预设 (`looks.py` + `voice_fx.py` + `presets/`)**：采用数据与引擎分离架构，内置通用版 **Sony A7C2 `NT` 柔和泛白 33³ 3D LUT (`sony_a7c2_nt`)** 与 **Luna 内置麦 WPE 盲去混响近讲预设 (`luna_builtin_dereverb`)**；新增滤镜或人声风格只需在 `presets/` 增加 JSON / `.cube`，无需改引擎代码。
    - **两阶段渲染预设**：审阅阶段默认输出 `1080p @ 5–6M`（远程手机/电脑拉流零卡顿），定版后**全平台统一仅输出最高画质 `--res 4k`（`4K @ 30M` Rec.709 母带）**。
    - **安全拉片与质检 (`ingest.py` / `qc.py` / `asr.py`)**：从 NAS 共享只读拷贝并 SHA-256 校验至本地 SSD `footage/`（永不原地改删 NAS 原片）；Windows CUDA `faster-whisper` 极速口播转写；自动化 `-16 LUFS` 响度、真峰值、黑场/静音、PTS 与抽帧拼板质检。
-2. **大屏视频 & 封面远程审片工作台 (`review_server.py` / `server/` / `static/`)**：
-   - 零外部依赖（Python 3.10+ 标准库 + 原生 ES Modules），支持 **视频审阅台 (`/`)** 与 **封面审阅台 (`/covers`)**。
+2. **大屏视频 & 封面远程审片与排期工作台 (`review_server.py` / `server/` / `static/`)**：
+   - 零外部依赖（Python 3.10+ 标准库 + 原生 ES Modules），支持 **视频审阅台 (`/`)**、**封面审阅台 (`/covers`)** 与 **抖音 + B 站发布排期看板 (`/schedule`)**。
    - **Figma 风格画面像素打点 (`@(px_x, px_y)`)**、同时间戳 A/B 版本对比、HTTP `206` 字节流瞬时拖动、按需硬件加速 `1080p` 流畅代理（支持 macOS VideoToolbox + Windows NVENC + libx264 回退）、`/api/health` 健康检查与 `Sec-Fetch-Site: cross-site` 跨站写防护。
 3. **定版归档与 Immich `Creator_Out` 交付 (`publish_immich.py`)**：
    - 审核定版后一键备份 4K 成片 + 4:3 / 3:4 双封面到 NAS 输出归档，同时通过官方 Immich REST API 4 MiB 分块流式上传并自动归入指定相册（默认 `Creator_Out`，可选发 Bark 通知附带发布文案），方便空闲时在手机端手动发布至抖音等平台，零风控且保留原生音乐/定位能力。
@@ -106,11 +106,15 @@ python3 -m creator_kit.publish_review --project 2026-12-23_Demo --version v1 --s
 python3 -m creator_kit.publish_immich final_4k.mp4 cover_4x3.jpg cover_3x4.jpg \
   --album Creator_Out --nas-subfolder 2026/MyProject
 
-# 5) 一键自动投草稿箱（macOS Codex Computer Use 操作真实 Chrome，支持 B站/抖音/小红书，绝不自动发布）
-./scripts/creator-draft-upload --platform douyin \
+# 5) 一键自动投草稿箱（macOS Codex Computer Use 操作真实 Chrome，专注 抖音/B站 双视频平台，绝不自动发布）
+./scripts/creator-draft-upload --platform douyin --project 2026-12-23_Demo \
   --video final_4k.mp4 --cover-4x3 cover_4x3.jpg --cover-3x4 cover_3x4.jpg \
   --title "你的标题" --desc-file desc.txt --tags "标签1,标签2" \
   --screenshot-dir ./draft_verify
+
+# 5b) 查看与更新 抖音 + B站 发布台账与每日 1 条排期推荐
+python3 -m creator_kit.publish_ledger --server https://review.example.com list
+python3 -m creator_kit.publish_ledger --server https://review.example.com set 2026-12-23_Demo --platform bilibili --status scheduled --at "2026-12-25 18:30"
 
 # 6) 查看与调用可复用画面滤镜 / 人声去混响预设
 python3 -m creator_kit.looks --list

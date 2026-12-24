@@ -12,6 +12,9 @@
   --selected: #eaf0ff;
   --danger: #bb3028;
   --ok: #11704d;
+  --ok-bg: #e7f6ef;
+  --warn: #945800;
+  --warn-bg: #fef3dc;
   --shadow: 0 2px 5px #202a4006, 0 1px 2px #202a4005;
   --pin: #345bdf;
   --pin-draft: #d44927;
@@ -36,6 +39,9 @@
   --selected: #273551;
   --danger: #ff938b;
   --ok: #71dcad;
+  --ok-bg: #163328;
+  --warn: #f6c26b;
+  --warn-bg: #362a16;
   --shadow: 0 2px 5px #0002;
 }
 .theme-light, [data-dark] .theme-dark { display: none; }

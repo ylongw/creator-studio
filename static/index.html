@@ -18,10 +18,10 @@
   </script>
   <title>审片台 · Creator Studio</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="/static/css/tokens.css?v=6">
-  <link rel="stylesheet" href="/static/css/layout.css?v=6">
-  <link rel="stylesheet" href="/static/css/canvas.css?v=6">
-  <link rel="stylesheet" href="/static/css/components.css?v=6">
+  <link rel="stylesheet" href="/static/css/tokens.css?v=7">
+  <link rel="stylesheet" href="/static/css/layout.css?v=7">
+  <link rel="stylesheet" href="/static/css/canvas.css?v=7">
+  <link rel="stylesheet" href="/static/css/components.css?v=7">
 </head>
 <body>
   <a class="skip-link" href="#workspaceMain">跳转到审阅画布</a>
@@ -42,6 +42,7 @@
     <nav class="page-nav" aria-label="审阅模式">
       <a id="navVideoLink" href="/" data-route="video" data-icon="video" aria-current="page">视频</a>
       <a id="navCoverLink" href="/covers" data-route="covers" data-icon="image">封面</a>
+      <a id="navScheduleLink" href="/schedule" data-route="schedule" data-icon="calendar">排期</a>
     </nav>
     <div class="topbar-right">
       <button id="shareBtn" data-icon="devices" title="跨设备访问" aria-label="跨设备访问"></button>
@@ -147,6 +148,36 @@
           <button data-zoom="1.5" aria-pressed="false">150%</button>
         </div>
         <div id="covQuickPills" class="strip" role="group" aria-label="封面画廊"></div>
+      </section>
+
+      <section id="schedulePage" class="studio-page schedule-page" aria-label="发布排期" hidden>
+        <div class="stage-bar schedule-bar">
+          <div class="stage-title-group">
+            <h2 id="scheduleTitle">发布排期</h2>
+            <div id="scheduleSpecText" class="spec"></div>
+          </div>
+          <div class="sched-filters" role="group" aria-label="筛选状态">
+            <button type="button" data-sched-filter="all" aria-pressed="true">全部</button>
+            <button type="button" data-sched-filter="pending" aria-pressed="false">待推进</button>
+            <button type="button" data-sched-filter="published" aria-pressed="false">已发布</button>
+          </div>
+          <button id="addLedgerBtn" type="button" class="primary" data-icon="plus"><span>登记</span></button>
+        </div>
+        <div id="scheduleCollisionBar" class="collision-bar" role="status" hidden></div>
+        <div tabindex="0" role="region" aria-labelledby="scheduleTitle" class="table-wrapper panel">
+          <table class="schedule-table">
+            <thead>
+              <tr>
+                <th scope="col">项目</th>
+                <th scope="col">抖音</th>
+                <th scope="col">B 站</th>
+                <th scope="col">备注</th>
+              </tr>
+            </thead>
+            <tbody id="scheduleTableBody"></tbody>
+          </table>
+          <p id="scheduleEmpty" class="empty" hidden>暂无匹配项目</p>
+        </div>
       </section>
     </main>
 
@@ -268,6 +299,73 @@
     </form>
   </dialog>
 
-  <script type="module" src="/static/js/main.js?v=6"></script>
+  <dialog id="ledgerDialog" closedby="any" aria-labelledby="ledgerDialogTitle">
+    <form method="dialog" class="modal-head">
+      <h2 id="ledgerDialogTitle">编辑发布状态</h2>
+      <button data-icon="close" aria-label="关闭"></button>
+    </form>
+    <form id="ledgerForm" action="/api/ledger" method="POST">
+      <div class="field">
+        <label for="ledgerProjectId">项目标识</label>
+        <input id="ledgerProjectId" name="id" type="text" required maxlength="140" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="2026-12-24_Topic">
+      </div>
+      <div class="field">
+        <label for="ledgerProjectTitle">标题</label>
+        <input id="ledgerProjectTitle" name="title" type="text" maxlength="140" placeholder="展示名称">
+      </div>
+      <fieldset class="plat-fieldset">
+        <legend>抖音</legend>
+        <div class="radio-strip">
+          <input type="radio" id="dy_st_todo" name="douyin_status" value="todo" checked><label for="dy_st_todo">未上传</label>
+          <input type="radio" id="dy_st_draft" name="douyin_status" value="draft"><label for="dy_st_draft">草稿箱</label>
+          <input type="radio" id="dy_st_scheduled" name="douyin_status" value="scheduled"><label for="dy_st_scheduled">已定时</label>
+          <input type="radio" id="dy_st_published" name="douyin_status" value="published"><label for="dy_st_published">已发布</label>
+          <input type="radio" id="dy_st_skipped" name="douyin_status" value="skipped"><label for="dy_st_skipped">不发</label>
+        </div>
+        <div id="douyinSchedWrap" class="time-row" hidden>
+          <label for="douyinScheduledAt">定时时间</label>
+          <div class="time-row-controls">
+            <input id="douyinScheduledAt" name="douyin_scheduled_at" type="datetime-local">
+            <button id="douyinNextSlotBtn" type="button">推荐空档</button>
+          </div>
+        </div>
+        <div id="douyinPubWrap" class="time-row" hidden>
+          <label for="douyinPublishedAt">发布日期</label>
+          <input id="douyinPublishedAt" name="douyin_published_at" type="date">
+        </div>
+      </fieldset>
+      <fieldset class="plat-fieldset">
+        <legend>B 站</legend>
+        <div class="radio-strip">
+          <input type="radio" id="bl_st_todo" name="bilibili_status" value="todo" checked><label for="bl_st_todo">未上传</label>
+          <input type="radio" id="bl_st_draft" name="bilibili_status" value="draft"><label for="bl_st_draft">草稿箱</label>
+          <input type="radio" id="bl_st_scheduled" name="bilibili_status" value="scheduled"><label for="bl_st_scheduled">已定时</label>
+          <input type="radio" id="bl_st_published" name="bilibili_status" value="published"><label for="bl_st_published">已发布</label>
+          <input type="radio" id="bl_st_skipped" name="bilibili_status" value="skipped"><label for="bl_st_skipped">不发</label>
+        </div>
+        <div id="bilibiliSchedWrap" class="time-row" hidden>
+          <label for="bilibiliScheduledAt">定时时间</label>
+          <div class="time-row-controls">
+            <input id="bilibiliScheduledAt" name="bilibili_scheduled_at" type="datetime-local">
+            <button id="bilibiliNextSlotBtn" type="button">推荐空档</button>
+          </div>
+        </div>
+        <div id="bilibiliPubWrap" class="time-row" hidden>
+          <label for="bilibiliPublishedAt">发布日期</label>
+          <input id="bilibiliPublishedAt" name="bilibili_published_at" type="date">
+        </div>
+      </fieldset>
+      <div class="field">
+        <label for="ledgerNote">备注</label>
+        <input id="ledgerNote" name="note" type="text" maxlength="200" placeholder="选填">
+      </div>
+      <div class="modal-foot">
+        <button id="ledgerDeleteBtn" type="button" class="danger" hidden>移除记录</button>
+        <button id="ledgerSaveBtn" type="submit" class="primary">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="/static/js/main.js?v=7"></script>
 </body>
 </html>

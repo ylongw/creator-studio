@@ -1,5 +1,6 @@
 import { $, encodeRelPath } from "./api.js";
 import { icon } from "./icons.js";
+import { createMiniLedgerBadges } from "./schedule-view.js";
 
 export function mediaURL(item) {
   return "/media/" + encodeRelPath(item.rel);
@@ -77,7 +78,7 @@ function thumbnail(cover) {
   return img;
 }
 
-export function renderProjects(projects, covers, current, remembered) {
+export function renderProjects(projects, covers, current, remembered, ledgerView = null) {
   const list = $("leftRailList");
   const query = $("projectFilter").value.trim().toLowerCase();
   const entries = [];
@@ -111,6 +112,8 @@ export function renderProjects(projects, covers, current, remembered) {
     meta.textContent = files.length + (covers ? " 张封面" : " 个版本");
     addCount(meta, files.reduce((sum, file) => sum + (file.notes_count || 0), 0));
     details.append(title, meta);
+    const ledgerBadges = ledgerView?.getItem(project.id) && createMiniLedgerBadges(ledgerView.getItem(project.id));
+    if (ledgerBadges) details.append(ledgerBadges);
     row.append(art, details);
     entries.push(row);
   }

@@ -22,6 +22,8 @@ class DraftUploaderTests(unittest.TestCase):
             self.assertTrue(str(staged).isascii())
 
     def test_prompts_enforce_dual_4x3_3x4_covers_and_never_publish(self) -> None:
+        self.assertEqual(set(du.PLATFORMS.keys()), {"bilibili", "douyin"})
+        self.assertNotIn("xiaohongshu", du.PLATFORMS)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             vid = root / "video.mp4"
