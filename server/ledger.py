@@ -358,7 +358,7 @@ def compute_schedule_summary(items: list[dict], *, ref_now: datetime | None = No
     collisions: list[dict] = []
     for p in PLATFORMS:
         for day, pids in sorted(occupied_by_platform[p].items()):
-            if len(pids) >= 2:
+            if day >= today_str and len(pids) >= 2:
                 collisions.append({"platform": p, "date": day, "projects": pids, "count": len(pids)})
 
     # If before 17:30 Shanghai time, today's 18:30 slot is still usable if unoccupied; else start tomorrow.
